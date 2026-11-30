@@ -10,8 +10,9 @@ from typing import Any
 
 from astropy.io import fits
 
-from pyobs.events import FileWrittenEvent
+from pyobs.events import FileWrittenEvent, NewImageEvent
 from pyobs.modules import Module
+from pyobs.utils.enums import ImageType
 from pyobs.utils.fits import format_filename
 
 log = logging.getLogger(__name__)
@@ -65,6 +66,10 @@ class ImageWatcher(Module):
     filename is sent, i.e. one event per destination. If a later destination (or ``process_extra``) fails and the
     file is retried, the earlier destinations are written again and their events are sent again, so receivers
     should handle getting the same filename twice.
+
+    With ``broadcast_image`` enabled, a :class:`~pyobs.events.NewImageEvent` is sent in addition for every
+    destination, but only for files that are really FITS images (see ``broadcast_image``). The same duplicate
+    caveat applies.
     """
 
     __module__ = "pyobs.modules.image"
@@ -81,6 +86,7 @@ class ImageWatcher(Module):
         *,
         error_after: int = 1800,
         backoff_cap: int = 3600,
+        broadcast_image: bool = False,
         **kwargs: Any,
     ):
         """Create a new image watcher.
@@ -115,6 +121,12 @@ class ImageWatcher(Module):
                 continues.
             backoff_cap: Maximum seconds between retries of a file that keeps failing transiently. The interval
                 starts at ``wait_time`` and doubles on each failure up to this cap.
+            broadcast_image: If True, also send a :class:`~pyobs.events.NewImageEvent` for each destination a file
+                was written to. Only done for files that are really FITS images: the name must have a FITS suffix,
+                the content must parse as FITS, and it must contain an HDU with image data of at least two
+                dimensions. Other files are still copied, just not announced as images. The event's
+                ``image_type`` is taken from ``IMAGETYP`` in that HDU's header (or the primary header), and left
+                empty if missing or not a valid :class:`~pyobs.utils.enums.ImageType`.
 
         Note:
             A failure is either transient (retried forever, with the backoff/``error_after`` behavior above) or
@@ -156,6 +168,7 @@ class ImageWatcher(Module):
         self._flatten = flatten
         self._error_after = error_after
         self._backoff_cap = backoff_cap
+        self._broadcast_image = broadcast_image
         self._retry: dict[str, _RetryState] = {}
         self.current_file: CurrentFile | None = None
 
@@ -252,6 +265,8 @@ class ImageWatcher(Module):
         # register event for written files
         if self._comm is not None:
             await self.comm.register_event(FileWrittenEvent)
+            if self._broadcast_image:
+                await self.comm.register_event(NewImageEvent)
 
         # add all files from directory to queue (recursive, so subdirectories are picked up too;
         # unfiltered by pattern here -- add_file is the single point of pattern filtering, same as
@@ -345,6 +360,13 @@ class ImageWatcher(Module):
             except Exception:
                 fits_file = None
 
+        # only real FITS images are announced via NewImageEvent
+        is_image, image_type = False, None
+        if self._broadcast_image and fits_file is not None:
+            is_image, image_type = await asyncio.to_thread(self._inspect_image, fits_file)
+            if not is_image:
+                log.warning("%s contains no image data, not sending NewImageEvent.", filename)
+
         # fill current file
         self.current_file = CurrentFile(filename=filename, data=data, hdu_list=fits_file)
 
@@ -372,6 +394,8 @@ class ImageWatcher(Module):
             async with self.vfs.open_file(out_filename, "wb") as fd:
                 await fd.write(data)
             await self._send_file_written(out_filename)
+            if is_image:
+                await self._send_new_image(out_filename, image_type)
 
             # do extra processing
             if not await self.process_extra(filename):
@@ -406,6 +430,50 @@ class ImageWatcher(Module):
             await self.comm.send_event(FileWrittenEvent(filename))
         except Exception as e:
             log.warning("Could not send FileWrittenEvent for %s: %s", filename, e)
+
+    @staticmethod
+    def _inspect_image(hdu_list: fits.HDUList) -> tuple[bool, ImageType | None]:
+        """Check whether a parsed FITS file holds an image and get its image type.
+
+        Args:
+            hdu_list: Parsed FITS file.
+
+        Returns:
+            Whether an HDU with image data of at least two dimensions exists, and the ``IMAGETYP`` from that
+            HDU's header or the primary header, if valid.
+        """
+        for hdu in hdu_list:
+            if not hdu.is_image:
+                continue
+            try:
+                data = hdu.data
+            except Exception:
+                continue
+            if data is None or data.ndim < 2:
+                continue
+
+            # image type from this HDU, falling back to primary header
+            value = hdu.header.get("IMAGETYP", hdu_list[0].header.get("IMAGETYP"))
+            try:
+                image_type = ImageType(str(value).lower()) if value is not None else None
+            except ValueError:
+                image_type = None
+            return True, image_type
+        return False, None
+
+    async def _send_new_image(self, filename: str, image_type: ImageType | None) -> None:
+        """Send a NewImageEvent. Like ``_send_file_written``, a failure is only logged.
+
+        Args:
+            filename: Name of the written file.
+            image_type: Type of image, if known.
+        """
+        if self._comm is None:
+            return
+        try:
+            await self.comm.send_event(NewImageEvent(filename, image_type=image_type))
+        except Exception as e:
+            log.warning("Could not send NewImageEvent for %s: %s", filename, e)
 
     def _handle_failure(self, filename: str, exc: Exception) -> None:
         """Handle a failure from ``_process_file``: re-queue transient failures with backoff, give

@@ -147,6 +147,22 @@ ICamera
    :show-inheritance:
    :undoc-members:
 
+ICloudCover
+^^^^^^^^^^^
+
+.. autoclass:: pyobs.interfaces.ICloudCover
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+CloudCoverState
+~~~~~~~~~~~~~~~
+
+.. autoclass:: pyobs.interfaces.ICloudCover.CloudCoverState
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 IConfig
 ^^^^^^^
 

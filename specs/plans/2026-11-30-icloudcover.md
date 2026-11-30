@@ -1,6 +1,6 @@
 # Plan: `ICloudCover` and the cloudcover module as its implementation
 
-Status: proposed (2026-11-30). Nothing implemented. Design: [`../design/icloudcover.md`](../design/icloudcover.md).
+Status: in progress (2026-11-30). Steps 1 and 2 done (PR open), rest not started. Design: [`../design/icloudcover.md`](../design/icloudcover.md).
 
 Repos: pyobs-core (steps 1 to 3), pyobs-allsky-cloudcover (steps 4 to 8), pyobs-gui (step 9, optional).
 
@@ -15,22 +15,22 @@ period with no way to read results.
 
 ### 1. Interface
 
-- [ ] `pyobs/interfaces/ICloudCover.py`: `CloudCoverState` dataclass and `ICloudCover` as in the design doc
+- [x] `pyobs/interfaces/ICloudCover.py`: `CloudCoverState` dataclass and `ICloudCover` as in the design doc
   (`state = CloudCoverState`, abstract `get_cloud_cover(alt, az, radius=0.0, **kwargs) -> float | None`).
   Copy the shape of `IWeather.py` (`__module__ = "pyobs.interfaces"`, `__all__`). Check whether `IWeather`
   derives from `IStartStop` for a reason that applies here; the design says it doesn't, so derive from
   `Interface` directly.
-- [ ] Export from `pyobs/interfaces/__init__.py` (import line and `__all__`, both `ICloudCover` and
+- [x] Export from `pyobs/interfaces/__init__.py` (import line and `__all__`, both `ICloudCover` and
   `CloudCoverState`).
-- [ ] `docs/source/api/interfaces.rst`: entry for `ICloudCover` and `CloudCoverState`, next to `IWeather`.
-- [ ] Check `Interface.has_own_state()` is true for it (`state` defined in the class body, not inherited).
+- [x] `docs/source/api/interfaces.rst`: entry for `ICloudCover` and `CloudCoverState`, next to `IWeather`.
+- [x] Check `Interface.has_own_state()` is true for it (`state` defined in the class body, not inherited).
 
 ### 2. Tests
 
-- [ ] `tests/interfaces/test_icloudcover.py`: registered in the interface registry, `has_own_state()` is
+- [x] `tests/interfaces/test_icloudcover.py`: registered in the interface registry, `has_own_state()` is
   true, the state dataclass serialises and deserialises (use whatever the comm layer's state round trip
   uses for `WeatherState`; look at `tests/comm` for the existing test), `None` fields survive the round trip.
-- [ ] Run `ruff`, `pyrefly` (not mypy) and the non-integration pytest suite.
+- [x] Run `ruff`, `pyrefly` (not mypy) and the non-integration pytest suite.
 
 ### 3. Release
 

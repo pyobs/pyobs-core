@@ -9,6 +9,14 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+## [2.31.1] - 2026-11-30
+
+### Added
+
+- `ImageWatcher` option `broadcast_image` (default `False`): also sends a `NewImageEvent` for each
+  destination, but only for real FITS images (FITS filename suffix, parseable content, and an HDU
+  with image data of at least two dimensions). `image_type` is taken from `IMAGETYP`.
+
 ## [2.31.0] - 2026-11-27
 
 ### Added

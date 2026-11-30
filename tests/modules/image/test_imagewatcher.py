@@ -12,10 +12,9 @@ import pytest
 from astropy.io import fits
 
 from pyobs.comm.dummy import DummyComm
-from pyobs.events import FileWrittenEvent, NewImageEvent
+from pyobs.events import FileWrittenEvent
 from pyobs.modules.image import imagewatcher as imagewatcher_module
 from pyobs.modules.image.imagewatcher import ImageWatcher
-from pyobs.utils.enums import ImageType
 from pyobs.vfs import VirtualFileSystem
 
 
@@ -28,7 +27,6 @@ def make_watcher(
     poll_interval=5,
     error_after=9999,
     backoff_cap=3600,
-    broadcast_image=False,
 ) -> ImageWatcher:
     return ImageWatcher(
         watchpath="/watch",
@@ -40,7 +38,6 @@ def make_watcher(
         poll_interval=poll_interval,
         error_after=error_after,
         backoff_cap=backoff_cap,
-        broadcast_image=broadcast_image,
         comm=DummyComm(),
         vfs=MagicMock(spec=VirtualFileSystem),
     )
@@ -1225,174 +1222,3 @@ async def test_open_registers_file_written_event() -> None:
     await watcher.open()
 
     watcher._comm.register_event.assert_any_call(FileWrittenEvent)  # type: ignore[union-attr]
-
-
-# ── NewImageEvent (broadcast_image) ──────────────────────────────────────────
-
-
-def make_image_fits_bytes(
-    data: np.ndarray | None = None,
-    imagetyp: str | None = "object",
-    primary_imagetyp: str | None = None,
-    image_in_primary: bool = False,
-) -> bytes:
-    if data is None:
-        data = np.zeros((10, 10), dtype=np.uint16)
-    if image_in_primary:
-        hdul = fits.HDUList([fits.PrimaryHDU(data)])
-        if imagetyp is not None:
-            hdul[0].header["IMAGETYP"] = imagetyp
-    else:
-        primary = fits.PrimaryHDU()
-        if primary_imagetyp is not None:
-            primary.header["IMAGETYP"] = primary_imagetyp
-        sci = fits.ImageHDU(data, name="SCI")
-        if imagetyp is not None:
-            sci.header["IMAGETYP"] = imagetyp
-        hdul = fits.HDUList([primary, sci])
-    buf = io.BytesIO()
-    hdul.writeto(buf)
-    return buf.getvalue()
-
-
-async def run_broadcast_watcher(
-    data: bytes, filename: str = "/watch/test.fits", destinations=None, broadcast_image: bool = True
-) -> ImageWatcher:
-    watcher = make_watcher(destinations=destinations or ["/dest"], broadcast_image=broadcast_image)
-    read_ctx, write_ctx = make_read_write_ctx(data)
-    watcher._vfs.open_file = MagicMock(side_effect=lambda f, mode: read_ctx if mode == "rb" else write_ctx)
-    watcher._vfs.remove = AsyncMock(return_value=True)
-    watcher._comm.send_event = AsyncMock()  # type: ignore[union-attr]
-    watcher._queue.put_nowait((filename, 0.0))
-    await run_worker(watcher)
-    return watcher
-
-
-def sent_events(watcher: ImageWatcher, cls: type) -> list:
-    return [
-        c.args[0] for c in watcher._comm.send_event.call_args_list if isinstance(c.args[0], cls)  # type: ignore[union-attr]
-    ]
-
-
-@pytest.mark.asyncio
-async def test_broadcast_image_sends_new_image_event() -> None:
-    watcher = await run_broadcast_watcher(make_image_fits_bytes())
-
-    events = sent_events(watcher, NewImageEvent)
-    assert len(events) == 1
-    assert events[0].filename == "/dest/test.fits"
-    assert events[0].image_type == ImageType.OBJECT
-    # FileWrittenEvent is still sent as well
-    assert [e.filename for e in sent_events(watcher, FileWrittenEvent)] == ["/dest/test.fits"]
-
-
-@pytest.mark.asyncio
-async def test_broadcast_image_disabled_by_default() -> None:
-    watcher = await run_broadcast_watcher(make_image_fits_bytes(), broadcast_image=False)
-
-    assert sent_events(watcher, NewImageEvent) == []
-    assert len(sent_events(watcher, FileWrittenEvent)) == 1
-
-
-@pytest.mark.asyncio
-async def test_broadcast_image_one_event_per_destination() -> None:
-    watcher = await run_broadcast_watcher(make_image_fits_bytes(), destinations=["/a", "/b"])
-
-    assert [e.filename for e in sent_events(watcher, NewImageEvent)] == ["/a/test.fits", "/b/test.fits"]
-
-
-@pytest.mark.asyncio
-async def test_broadcast_image_image_in_primary_hdu() -> None:
-    watcher = await run_broadcast_watcher(make_image_fits_bytes(image_in_primary=True))
-
-    events = sent_events(watcher, NewImageEvent)
-    assert len(events) == 1
-    assert events[0].image_type == ImageType.OBJECT
-
-
-@pytest.mark.asyncio
-async def test_broadcast_image_imagetyp_from_primary_header() -> None:
-    watcher = await run_broadcast_watcher(make_image_fits_bytes(imagetyp=None, primary_imagetyp="dark"))
-
-    assert sent_events(watcher, NewImageEvent)[0].image_type == ImageType.DARK
-
-
-@pytest.mark.parametrize("imagetyp", [None, "not-a-type"])
-@pytest.mark.asyncio
-async def test_broadcast_image_missing_or_invalid_imagetyp(imagetyp) -> None:
-    watcher = await run_broadcast_watcher(make_image_fits_bytes(imagetyp=imagetyp))
-
-    events = sent_events(watcher, NewImageEvent)
-    assert len(events) == 1
-    assert events[0].image_type is None
-
-
-@pytest.mark.asyncio
-async def test_broadcast_image_skips_non_fits_filename() -> None:
-    # valid FITS content, but the name doesn't say FITS, so it's never parsed
-    watcher = await run_broadcast_watcher(make_image_fits_bytes(), filename="/watch/frame.png")
-
-    assert sent_events(watcher, NewImageEvent) == []
-    assert [e.filename for e in sent_events(watcher, FileWrittenEvent)] == ["/dest/frame.png"]
-
-
-@pytest.mark.asyncio
-async def test_broadcast_image_skips_unparsable_fits() -> None:
-    watcher = await run_broadcast_watcher(b"definitely not fits")
-
-    assert sent_events(watcher, NewImageEvent) == []
-    watcher._vfs.remove.assert_called_once_with("/watch/test.fits")
-
-
-@pytest.mark.asyncio
-async def test_broadcast_image_skips_fits_without_image_data(caplog) -> None:
-    buf = io.BytesIO()
-    fits.HDUList([fits.PrimaryHDU()]).writeto(buf)
-
-    with caplog.at_level(logging.WARNING):
-        watcher = await run_broadcast_watcher(buf.getvalue())
-
-    assert sent_events(watcher, NewImageEvent) == []
-    assert len(sent_events(watcher, FileWrittenEvent)) == 1
-    assert "contains no image data" in caplog.text
-
-
-@pytest.mark.asyncio
-async def test_broadcast_image_skips_one_dimensional_data() -> None:
-    watcher = await run_broadcast_watcher(make_image_fits_bytes(data=np.zeros(10)))
-
-    assert sent_events(watcher, NewImageEvent) == []
-
-
-@pytest.mark.asyncio
-async def test_broadcast_image_send_failure_does_not_requeue(caplog) -> None:
-    watcher = make_watcher(destinations=["/dest"], broadcast_image=True)
-    read_ctx, write_ctx = make_read_write_ctx(make_image_fits_bytes())
-    watcher._vfs.open_file = MagicMock(side_effect=lambda f, mode: read_ctx if mode == "rb" else write_ctx)
-    watcher._vfs.remove = AsyncMock(return_value=True)
-
-    async def send_event(event):
-        if isinstance(event, NewImageEvent):
-            raise RuntimeError("pubsub down")
-
-    watcher._comm.send_event = AsyncMock(side_effect=send_event)  # type: ignore[union-attr]
-    watcher._queue.put_nowait(("/watch/test.fits", 0.0))
-    with caplog.at_level(logging.WARNING):
-        await run_worker(watcher)
-
-    watcher._vfs.remove.assert_called_once_with("/watch/test.fits")
-    assert watcher._retry == {}
-    assert "Could not send NewImageEvent" in caplog.text
-
-
-@pytest.mark.parametrize("broadcast_image", [False, True])
-@pytest.mark.asyncio
-async def test_open_registers_new_image_event_only_when_enabled(broadcast_image) -> None:
-    watcher = make_watcher(broadcast_image=broadcast_image)
-    watcher._vfs.find = AsyncMock(return_value=[])
-    watcher._comm.register_event = AsyncMock()  # type: ignore[union-attr]
-
-    await watcher.open()
-
-    registered = [c.args[0] for c in watcher._comm.register_event.call_args_list]  # type: ignore[union-attr]
-    assert (NewImageEvent in registered) == broadcast_image

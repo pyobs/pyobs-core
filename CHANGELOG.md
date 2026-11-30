@@ -9,6 +9,22 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+## [2.32.0] - 2026-11-30
+
+### Added
+
+- `ImageWatcherCamera` (`pyobs.modules.image`): an `ImageWatcher` that also sends a
+  `NewImageEvent` for each destination, but only for real FITS images (FITS filename suffix,
+  parseable content, and an HDU with image data of at least two dimensions; `image_type` from
+  `IMAGETYP`). It implements `ICamera`, so the GUI shows its images; `grab_data()` takes no
+  exposure but returns the most recently published image, waiting up to `grab_timeout` seconds for
+  one if there is none yet. Meant for cameras pyobs doesn't control, e.g. an allsky camera.
+
+### Removed
+
+- **Breaking:** `ImageWatcher`'s `broadcast_image` option from 2.31.1. Use
+  `class: pyobs.modules.image.ImageWatcherCamera` instead, which always broadcasts.
+
 ## [2.31.1] - 2026-11-30
 
 ### Added

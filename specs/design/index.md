@@ -38,6 +38,9 @@ Living architecture/design docs, one per feature or subsystem. Kept around after
   state. *implemented, closed* (#437)
 - [idatasequence.md](idatasequence.md) — server-side counted data sequences. *implemented,
   closed* (#548)
+- [icloudcover.md](icloudcover.md): `ICloudCover`: zenith and total cloud fraction as state, plus a free
+  alt/az/radius query, from an all-sky camera. *proposed* (Repos: pyobs-core,
+  pyobs-allsky-cloudcover)
 - [idatapipeline.md](idatapipeline.md): `IDataPipeline`: named, YAML-configured pipelines
   selected via `set_pipeline()`, result replaces raw data. *implemented* (2026-09-27; Repos:
   pyobs-core, driver plugins)

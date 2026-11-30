@@ -417,3 +417,6 @@ Implementation plans, checklist-style. Newest at the bottom.
   the 5 s SIGKILL that cuts camera warm-up on stop (both modes). **implemented** (pyobs-core 2.30.0/2.30.1,
   pyobs-web-admin 2.5.0, see its `specs/plans/2026-11-26-pyobsd-systemd-mode.md`) (Repos: pyobs-core,
   pyobs-web-admin)
+- [2026-11-30-icloudcover.md](2026-11-30-icloudcover.md) — `ICloudCover` interface in core and its
+  implementation in `pyobs-allsky-cloudcover`; drops `/query/*` and the field evaluators. **proposed**
+  (design: `design/icloudcover.md`; Repos: pyobs-core, pyobs-allsky-cloudcover)

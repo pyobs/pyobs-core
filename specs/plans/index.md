@@ -418,5 +418,5 @@ Implementation plans, checklist-style. Newest at the bottom.
   pyobs-web-admin 2.5.0, see its `specs/plans/2026-11-26-pyobsd-systemd-mode.md`) (Repos: pyobs-core,
   pyobs-web-admin)
 - [2026-11-30-icloudcover.md](2026-11-30-icloudcover.md) — `ICloudCover` interface in core and its
-  implementation in `pyobs-allsky-cloudcover`; drops `/query/*` and the field evaluators. **proposed**
+  implementation in `pyobs-allsky-cloudcover`; drops the HTTP server and the field evaluators. **in progress**
   (design: `design/icloudcover.md`; Repos: pyobs-core, pyobs-allsky-cloudcover)

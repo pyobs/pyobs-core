@@ -1,6 +1,6 @@
 # `ICloudCover`: cloud cover from an all-sky camera as a pyobs interface
 
-Status: proposed (2026-11-30). Not implemented. Plan: [`specs/plans/2026-11-30-icloudcover.md`](../plans/2026-11-30-icloudcover.md).
+Status: interface implemented (core 2.33.0); cloudcover side in progress (2026-11-30). Plan: [`specs/plans/2026-11-30-icloudcover.md`](../plans/2026-11-30-icloudcover.md).
 
 Repos: pyobs-core (the interface), pyobs-allsky-cloudcover (the implementation).
 
@@ -9,7 +9,7 @@ Repos: pyobs-core (the interface), pyobs-allsky-cloudcover (the implementation).
 `pyobs-allsky-cloudcover` estimates cloud cover from all-sky images, but its results are only reachable
 over its own HTTP server (`/query/*`, `/weather`, `/status`). For the rest of pyobs it is a black box: a
 scheduler or `Mastermind` can't ask whether a target is clear, and the GUI shows nothing. Nothing under
-`~/code/pyobs` calls `/query/*`, and there is no deployment, so the HTTP query routes can be replaced
+`~/code/pyobs` calls `/query/*`, and there is no deployment, so the HTTP server can be replaced
 without a compatibility layer.
 
 ## Proposal
@@ -75,8 +75,9 @@ decision and not part of this interface.
 - `Application` implements `ICloudCover`: it keeps the latest `CloudCoverageInfo`, answers
   `get_cloud_cover` from `cloud_cover_query`, and builds `CloudCoverState` after each frame, next to the
   existing `set_state`/`set_error_string` health reporting.
-- The HTTP `/query/*` routes are removed. The HTTP server stays for the dashboard images, `/status` and
-  `/weather` (until pyobs-weather can read the interface).
+- The HTTP server is removed completely (`/query/*`, `/weather`, `/status`, the dashboard images, the `server`
+  option). Health stays in the pyobs module state, results in `ICloudCover`. Images are not served any more;
+  a GUI that wants them needs another way (decided 2026-11-30, with the removal in pyobs-allsky-cloudcover).
 - The measurement-log field evaluators (`FieldEvaluator` and its 8 classes, `Measurement`, `FieldConfig`,
   `FieldEvaluatorFactory`) are removed: the fixed state is the field set. Gone with them: sun and moon cover
   and the change-since-last-image field. If a dashboard needs them, they can come back as extra scalar
@@ -88,7 +89,7 @@ decision and not part of this interface.
 ## Alternatives considered
 
 - **Per-pixel or sector map in the state.** Rejected: size on every update, and no consumer needs it. The
-  GUI can use the HTTP dashboard image.
+  HTTP dashboard images are gone too (see above).
 - **Several altitude caps (70/50/30 deg).** More detail than anyone asked for yet; `total` and `zenith` cover
   the two questions a scheduler has. Can be added later.
 - **Keep configurable field evaluators.** Rejected: two definitions of "the summary" (evaluators and the

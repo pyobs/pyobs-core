@@ -1,6 +1,6 @@
 # Plan: `ICloudCover` and the cloudcover module as its implementation
 
-Status: in progress (2026-11-30). Steps 1 to 3 done (core 2.33.0 released), step 4 in PR #17, steps 5 and 6 in PR #18 (both in pyobs-allsky-cloudcover). Design: [`../design/icloudcover.md`](../design/icloudcover.md).
+Status: steps 1 to 8 done (2026-11-30): core 2.33.0 released, cloudcover PRs #17 (state and query), #18 (HTTP server removed), #19 (field evaluators removed) merged. Open: step 9 (GUI), real-frame check of the defaults. Design: [`../design/icloudcover.md`](../design/icloudcover.md).
 
 Repos: pyobs-core (steps 1 to 3), pyobs-allsky-cloudcover (steps 4 to 8), pyobs-gui (step 9, optional).
 
@@ -47,8 +47,8 @@ Assumes the pipelines refactor (pydantic options, `from_options`, `PipelinesConf
 
 ### 4. State and query on the module
 
-- [ ] `pyproject.toml`: raise the `pyobs-core` lower bound to the release from step 3 and `uv lock`.
-- [ ] New `pyobs_cloudcover/cloud_cover.py` (or a method on `CoverageQueryExecutor`) with the logic, kept
+- [x] `pyproject.toml`: raise the `pyobs-core` lower bound to the release from step 3 and `uv lock`.
+- [x] New `pyobs_cloudcover/cloud_cover.py` (or a method on `CoverageQueryExecutor`) with the logic, kept
   out of `Application`:
   - `fraction(info, alt, az, radius, min_coverage) -> float | None`: from `info.cloud_cover_query`
     (`SkyPixelQuery.query_radius` already returns the mean of known values, `None` if none). Add the usable
@@ -60,17 +60,17 @@ Assumes the pipelines refactor (pydantic options, `from_options`, `PipelinesConf
     `extinction` and `limiting_magnitude` the means over the whole sky from `extinction_query` and
     `value_query` (only when `value_name == "limiting_magnitude"`), `pipeline` and `obs_time` from the info
     (`obs_time` converted to `pyobs.utils.time.Time`).
-- [ ] Config: `zenith_radius: float = 20.0` (0 < r <= 90) and `min_coverage: float = 0.5` (0 to 1) on
+- [x] Config: `zenith_radius: float = 20.0` (0 < r <= 90) and `min_coverage: float = 0.5` (0 to 1) on
   `Application.__init__`, validated like `error_after_failures`; add to `example.yaml` and
   `docs/source/index.rst`.
-- [ ] `Application(Module, ICloudCover)`: `get_cloud_cover` reads the latest measurement from the executor
+- [x] `Application(Module, ICloudCover)`: `get_cloud_cover` reads the latest measurement from the executor
   (`None` if there is none yet, or it is stale, same `stale_after` rule as the health check).
-- [ ] `open()`: publish a placeholder `CloudCoverState()` with `comm.set_state(ICloudCover, ...)` before
+- [x] `open()`: publish a placeholder `CloudCoverState()` with `comm.set_state(ICloudCover, ...)` before
   anything else can fail, so `Module.open()` doesn't log the missing-state error.
-- [ ] `analyse()`: after a result, `await self.comm.set_state(ICloudCover, build_state(...))`. A result
+- [x] `analyse()`: after a result, `await self.comm.set_state(ICloudCover, build_state(...))`. A result
   with no data in a cap gives `None`, not an exception. Publishing failures are logged, not raised, like
   the rest of `analyse()`.
-- [ ] Tests: unit tests for `fraction` (clear, overcast, masked area gives `None`, radius 0, NaN point,
+- [x] Tests: unit tests for `fraction` (clear, overcast, masked area gives `None`, radius 0, NaN point,
   invalid arguments) on a hand-built `SkyPixelQuery`; for `build_state` day (no extinction) and night
   (photometric mode); an `Application` test that the placeholder is published at `open()` and the state
   after one frame (reuse the simulated-night fixtures in `tests/integration`).
@@ -90,20 +90,24 @@ consumer and is superseded by the state, `/status` is covered by the module stat
 
 ### 7. Remove the field evaluators
 
-- [ ] Delete `measurement_log/field_evaluators/`, `Measurement`, `FieldConfig`, `FieldEvaluatorFactory`,
-  `MeasurementLoggerFactory`; `MeasurementLogConfig.measurements` goes away. `analyse()` stops building the
-  `(measurement, fields)` tuple; `_run_pipeline` returns the measurement only.
-- [ ] The Influx logger (`logger_strategies/influx.py`, the retry queue in `measurment_logger.py`) now writes
-  `CloudCoverState` fields: `total`, `zenith`, `sky_brightness`, `extinction`, `limiting_magnitude`, with
-  `obs_time` as the point time. Keep `MemoryLog` for tests. The core `InfluxPublisher` + `BufferedPublisher`
+- [x] Delete `measurement_log/field_evaluators/`, `Measurement`, `FieldConfig`, `FieldEvaluatorFactory`,
+  `MeasurementLoggerFactory`; `MeasurementLogConfig.measurements` goes away. `_run_pipeline` returns the result and the
+  `CloudCoverState` built from it (in the analysis thread), `analyse()` logs and publishes that state.
+- [x] The Influx logger (`logger_strategies/influx.py`, the retry queue in `measurment_logger.py`) now writes
+  `CloudCoverState` fields: `total`, `zenith`, `sky_brightness`, `extinction`, `limiting_magnitude`, as one
+  point per image (measurement `cloudcover`, option `logger.measurement`) with `obs_time` as the point time;
+  fields without a value are skipped. Keep `MemoryLog` for tests. The core `InfluxPublisher` + `BufferedPublisher`
   (`MIGRATE_TO_CORE.md` item 3) stays a separate, later move; this step only removes the field-evaluator
   layer.
-- [ ] Update `example.yaml`, docs and tests (`test_config.py` expects a `measurements` block).
+- [x] Update `example.yaml`, docs and tests (`test_config.py` expects a `measurements` block).
+
+Dropped fields (sun and moon cover, change since the last image, zero point) are not on the state; `zenith` is
+now within `zenith_radius` of the zenith, not above an altitude.
 
 ### 8. Cleanup
 
-- [ ] `MIGRATE_TO_CORE.md`: mark item 8 done, item 3 reduced, add a pointer to the design doc.
-- [ ] Add the cloudcover side to the cross-repo reference: a line in this repo's `specs/design/index.md`
+- [x] `MIGRATE_TO_CORE.md`: mark item 8 done, item 3 reduced, add a pointer to the design doc.
+- [x] Add the cloudcover side to the cross-repo reference: a line in this repo's `specs/design/index.md`
   (already added) and in cloudcover's own docs if it has a specs index (it has none today).
 
 ## GUI (optional, pyobs-gui)

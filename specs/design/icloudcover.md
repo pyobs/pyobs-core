@@ -1,6 +1,6 @@
 # `ICloudCover`: cloud cover from an all-sky camera as a pyobs interface
 
-Status: interface implemented (core 2.33.0); cloudcover side in progress (2026-11-30). Plan: [`specs/plans/2026-11-30-icloudcover.md`](../plans/2026-11-30-icloudcover.md).
+Status: implemented (2026-11-30): core 2.33.0, pyobs-allsky-cloudcover PRs #17 to #19. Open: GUI widget, the `zenith_radius` and `min_coverage` defaults on real frames. Plan: [`specs/plans/2026-11-30-icloudcover.md`](../plans/2026-11-30-icloudcover.md).
 
 Repos: pyobs-core (the interface), pyobs-allsky-cloudcover (the implementation).
 

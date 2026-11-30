@@ -10,6 +10,13 @@ ImageWatcher
    :members:
    :show-inheritance:
 
+ImageWatcherCamera
+^^^^^^^^^^^^^^^^^^
+
+.. autoclass:: pyobs.modules.image.ImageWatcherCamera
+   :members:
+   :show-inheritance:
+
 ImageWriter
 ^^^^^^^^^^^
 

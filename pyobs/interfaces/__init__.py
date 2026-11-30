@@ -20,6 +20,7 @@ from .IAutonomous import IAutonomous
 from .IBinning import Binning, BinningCapabilities, BinningState, IBinning
 from .ICalibrate import ICalibrate
 from .ICamera import ICamera
+from .ICloudCover import CloudCoverState, ICloudCover
 from .IConfig import ConfigCapabilities, ConfigScalar, ConfigValue, IConfig
 from .ICooling import CoolingState, ICooling
 from .IData import IData
@@ -95,6 +96,8 @@ __all__ = [
     "BinningState",
     "ICalibrate",
     "ICamera",
+    "ICloudCover",
+    "CloudCoverState",
     "IConfig",
     "ConfigCapabilities",
     "ConfigScalar",

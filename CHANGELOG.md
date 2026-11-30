@@ -9,6 +9,15 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+## [2.33.0] - 2026-11-30
+
+### Added
+
+- `ICloudCover` interface with `CloudCoverState` (`total`, `zenith`, `sky_brightness`, `extinction`,
+  `limiting_magnitude`, `pipeline`, `obs_time`) and `get_cloud_cover(alt, az, radius)`, returning the cloud
+  fraction in a circle on the sky or `None` if there is not enough data. Design:
+  `specs/design/icloudcover.md`.
+
 ## [2.32.0] - 2026-11-30
 
 ### Added

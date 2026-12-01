@@ -9,6 +9,8 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+## [2.34.0] - 2026-12-01
+
 ### Added
 
 - `pyobs.utils.time.parse_time()`: timestamp parsing for files from third-party capture software,

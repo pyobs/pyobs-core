@@ -461,14 +461,6 @@ class XmppComm(Comm):
         """Name of this client."""
         return self._user
 
-    def _failed_auth(self, event: Any) -> None:
-        """Authentication failed.
-
-        Args:
-            event: XMPP event.
-        """
-        print("Authorization at server failed.")
-
     def _get_full_client_name(self, name: str) -> str:
         """Builds full JID from a given username.
 

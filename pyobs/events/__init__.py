@@ -17,6 +17,7 @@ from .moduleclosed import ModuleClosedEvent
 from .moduleopened import ModuleOpenedEvent
 from .motionstatuschanged import MotionStatusChangedEvent
 from .move import MoveAltAzEvent, MoveEvent, MoveRaDecEvent
+from .newbitmap import NewBitmapEvent
 from .newdata import NewDataEvent
 from .newimage import NewImageEvent
 from .newspectrum import NewSpectrumEvent
@@ -48,6 +49,7 @@ __all__ = [
     "MoveEvent",
     "MoveRaDecEvent",
     "MoveAltAzEvent",
+    "NewBitmapEvent",
     "NewDataEvent",
     "NewImageEvent",
     "NewSpectrumEvent",

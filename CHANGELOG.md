@@ -9,6 +9,17 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Added
+
+- `pyobs.utils.time.parse_time()`: timestamp parsing for files from third-party capture software,
+  based on `datetime.fromisoformat` (space or `T`, missing seconds, more than six fractional digits,
+  `Z`/offsets), plus zone-less values in a given zone and a date with a separate time of day;
+  returns aware UTC.
+  `pyobs.utils.time.time_from_filename()` parses a timestamp from a file name with a strptime
+  format and zone, and `pyobs.utils.fits.time_from_header()` reads `DATE-OBS` (or other keywords,
+  with `TIME-OBS`) through `parse_time()`. Moved from pyobs-allsky-cloudcover. Plan:
+  `specs/plans/2026-12-01-newbitmapevent.md`, step 1.
+
 ## [2.33.0] - 2026-11-30
 
 ### Added

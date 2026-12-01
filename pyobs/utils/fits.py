@@ -6,13 +6,14 @@ __title__ = "FITS utilities"
 
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from datetime import datetime, tzinfo
 from typing import Any, cast
 
 from astropy.io import fits
 from numpy.typing import NDArray
 
-from pyobs.utils.time import Time
+from pyobs.utils.time import Time, parse_time
 
 log = logging.getLogger(__name__)
 
@@ -333,4 +334,32 @@ def format_filename(hdr: fits.Header, fmt: str | list[str], keys: dict[str, Any]
     return ff(hdr)
 
 
-__all__ = ["format_filename", "FilenameFormatter", "fitssec", "parse_section_bounds"]
+def time_from_header(
+    header: Mapping[str, Any],
+    keywords: tuple[str, ...] = ("DATE-OBS", "DATE_OBS"),
+    timezone: str | tzinfo | None = None,
+) -> datetime | None:
+    """Observation time from a FITS header written by any software, see :func:`~pyobs.utils.time.parse_time`.
+
+    Uses the first of ``keywords`` that is present and not empty. If it holds a date only, ``TIME-OBS`` gives the
+    time of day.
+
+    Args:
+        header: FITS header (or any mapping).
+        keywords: Keywords to try, in order.
+        timezone: Zone of timestamps that don't carry one. Default UTC, as FITS requires.
+
+    Returns:
+        Observation time as aware datetime in UTC, or None if none of the keywords is present.
+
+    Raises:
+        ValueError: If the timestamp can't be parsed.
+    """
+    for key in keywords:
+        if key in header and str(header[key]).strip():
+            time_of_day = header.get("TIME-OBS")
+            return parse_time(str(header[key]), timezone, str(time_of_day) if time_of_day is not None else None)
+    return None
+
+
+__all__ = ["format_filename", "FilenameFormatter", "fitssec", "parse_section_bounds", "time_from_header"]

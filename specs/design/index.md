@@ -94,3 +94,7 @@ Living architecture/design docs, one per feature or subsystem. Kept around after
   groups/roles; replaces per-service local activation with token-claim gates. *proposed*
   (issue #823; ADR `0014`; plan `2026-08-28-shared-authz-keycloak.md`;
   Repos: pyobs-auth, pyobs-archive, pyobs-portal, pyobs-web-admin)
+- [influx-buffered-publisher.md](influx-buffered-publisher.md) — `InfluxPublisher` (`time` keyword as point
+  time, numbers as float, 400/422 as `ValueError`) and `BufferedPublisher` (non-blocking queue, backoff,
+  drop-oldest, flush on close). *implemented* (plan `2026-12-01-influx-buffered-publisher.md`;
+  Repos: pyobs-core, pyobs-allsky-cloudcover)

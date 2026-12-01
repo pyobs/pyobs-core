@@ -1,6 +1,6 @@
 # Plan: `InfluxPublisher` and `BufferedPublisher` in core, cloudcover measurement log on top of them
 
-Status: proposed (2026-12-01). Design doc to write in step 2: `../design/influx-buffered-publisher.md`.
+Status: in progress (2026-12-01), steps 1 to 4 done. Design doc to write in step 2: `../design/influx-buffered-publisher.md`.
 
 Repos: pyobs-core (steps 1 to 5), pyobs-allsky-cloudcover (6 to 8), pytel-dev (config, part of step 7).
 
@@ -148,18 +148,18 @@ Recommendation: **option A**, `time=` as a reserved kwarg that only `InfluxPubli
 
 ### 2. Design doc
 
-- [ ] `specs/design/influx-buffered-publisher.md`:
+- [x] `specs/design/influx-buffered-publisher.md`:
   - The timestamp decision above.
   - Field type rules (step 3).
   - Queue semantics, permanent vs. transient errors, close/flush (step 4).
   - What is lost on restart: the queue is in memory, same as cloudcover today.
   - Why cloudcover doesn't wrap automatically (open question 2).
-- [ ] Lines in `specs/design/index.md` and `specs/plans/index.md`.
+- [x] Lines in `specs/design/index.md` and `specs/plans/index.md`.
 - Done when: accepted.
 
 ### 3. `InfluxPublisher`
 
-- [ ] `pyobs/utils/publisher/influx.py`: `InfluxPublisher(Publisher)` with `__init__(url, org, bucket, token,
+- [x] `pyobs/utils/publisher/influx.py`: `InfluxPublisher(Publisher)` with `__init__(url, org, bucket, token,
   measurement, timeout=10.0, **kwargs)`.
   - Import `influxdb_client` inside `__init__`. On `ImportError`, raise with the hint "needs influxdb-client
     (`pyobs-core[full]` or `pip install influxdb-client`)". The module must not import it at top level (step 1
@@ -178,7 +178,7 @@ Recommendation: **option A**, `time=` as a reserved kwarg that only `InfluxPubli
   - Floats for all numbers avoid InfluxDB's per-field type conflicts (an `int` point after `float` ones is
     rejected) and match cloudcover (`influx.py:25`).
   - No fields left after filtering: log at debug level and return without writing.
-- [ ] Export it in `__init__.py`. Importing `influx.py` is safe after the lazy import.
+- [x] Export it in `__init__.py`. Importing `influx.py` is safe after the lazy import.
 - Tests `tests/utils/publisher/test_influx.py` (`pytest.importorskip("influxdb_client")`, mock `WriteApi.write` as
   cloudcover's `tests/unit/measurment_log/test_influx.py` does):
   - point time from `str`, `Time`, aware and naive `datetime`; no `time` means no point time
@@ -191,7 +191,7 @@ Recommendation: **option A**, `time=` as a reserved kwarg that only `InfluxPubli
 
 ### 4. `BufferedPublisher`
 
-- [ ] `pyobs/utils/publisher/buffered.py`: `BufferedPublisher(Publisher)` with `__init__(publisher: Publisher |
+- [x] `pyobs/utils/publisher/buffered.py`: `BufferedPublisher(Publisher)` with `__init__(publisher: Publisher |
   dict, max_queue=10000, retry_min=2.0, retry_max=300.0, flush_timeout=5.0, **kwargs)`.
   - Check `max_queue >= 1` and `0 < retry_min <= retry_max`, else `ValueError`.
   - `self._publisher = self.add_child_object(publisher, Publisher)`, as `MultiPublisher` does. The inner
@@ -217,7 +217,7 @@ Recommendation: **option A**, `time=` as a reserved kwarg that only `InfluxPubli
     - Then call `super().close()`, which closes the inner publisher. The worker is stopped first so it doesn't
       write through an already-closed client (`Object.close` order: children first **[v]**).
   - Read-only `pending` and `failures` for tests and status.
-- [ ] Export it. `docs/source/api/utils/publisher.rst`: add both classes, plus a config example:
+- [x] Export it. `docs/source/api/utils/publisher.rst`: add both classes, plus a config example:
   `publisher: {class: pyobs.utils.publisher.BufferedPublisher, publisher: {class:
   pyobs.utils.publisher.InfluxPublisher, url: ..., ...}}`
 - Tests `tests/utils/publisher/test_buffered.py`, with a fake inner `Publisher` (records calls, can fail N times,
@@ -237,7 +237,7 @@ Recommendation: **option A**, `time=` as a reserved kwarg that only `InfluxPubli
 
 ### 5. Changelog and core release
 
-- [ ] `CHANGELOG.md` `[Unreleased]`, Added: `InfluxPublisher`, `BufferedPublisher` (plan and design links). Fixed:
+- [x] `CHANGELOG.md` `[Unreleased]`, Added: `InfluxPublisher`, `BufferedPublisher` (plan and design links). Fixed:
   `pyobs.utils.publisher` importable without pandas.
 - [ ] Release 2.36.0 with `do-python-release`.
 - Done when: tag and PyPI package published.
@@ -316,18 +316,18 @@ Recommendation: **option A**, `time=` as a reserved kwarg that only `InfluxPubli
 
 1. **Translate the old `measurement_log` config automatically?** Proposal: no. Raise with the new block in the
    message, as for `watch`. Cloudcover is `2.0.0.dev0` **[v]** and all configs are known (step 7).
-2. **Should cloudcover wrap its publisher in `BufferedPublisher` itself?** Proposal: no, keep the config explicit
-   and the examples always buffered. Cloudcover catches and logs publisher errors (step 6). Revisit if someone
-   runs it unbuffered by accident.
-3. **InfluxDB 4xx (e.g. 400 field type conflict) is permanent, but 401/5xx/connection errors aren't.** Proposal:
-   `InfluxPublisher` turns an `ApiException` with status 400 or 422 into `ValueError`, so `BufferedPublisher`
-   drops the point; everything else is retried. Check the exception class and attributes in influxdb-client 1.50
-   when implementing **[i]**.
-4. **Core extra just for Influx** (`influx = ["influxdb-client>=1.49.0"]`)? Proposal: yes, small and keeps `full`
-   optional for such users; the error hint then names `pyobs-core[influx]`. Cloudcover keeps its own extra either
-   way.
-5. **`Seeing` uses `Time.now()`, not the image's `DATE-OBS`** **[v seeing.py:114]**. Proposal: separate small
-   change after this plan, using `time_from_header` from 2.34.0.
+2. **Decided: no.** **Should cloudcover wrap its publisher in `BufferedPublisher` itself?** Proposal: no, keep the
+   config explicit and the examples always buffered. Cloudcover catches and logs publisher errors (step 6). Revisit
+   if someone runs it unbuffered by accident.
+3. **Decided: yes.** **InfluxDB 4xx (e.g. 400 field type conflict) is permanent, but 401/5xx/connection errors
+   aren't.** Proposal: `InfluxPublisher` turns an `ApiException` with status 400 or 422 into `ValueError`, so
+   `BufferedPublisher` drops the point; everything else is retried. Synchronous writes raise
+   `influxdb_client.rest.ApiException` with `.status` (1.50.0) **[v]**.
+4. **Decided: yes.** **Core extra just for Influx** (`influx = ["influxdb-client>=1.49.0"]`)? Proposal: yes, small
+   and keeps `full` optional for such users; the error hint then names `pyobs-core[influx]`. Cloudcover keeps its own
+   extra either way.
+5. **`Seeing` uses `Time.now()`, not the image's `DATE-OBS`** **[v seeing.py:114]**. Proposal: separate small change
+   after this plan, using `time_from_header` from 2.34.0.
 
 ## Left out on purpose
 

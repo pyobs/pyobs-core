@@ -144,7 +144,7 @@ options, why `_process_file` isn't touched.
 
 ### 3. Core release
 
-- [ ] Changelog, release 2.34.0 with `do-python-release`.
+- [x] Changelog, release 2.34.0 with `do-python-release`.
 - Done when: tag and package published.
 
 ### Not now: `vfs.read_bitmap`/`write_bitmap`
@@ -163,22 +163,23 @@ That gives pyobs a canonical bitmap format with metadata, without making bitmaps
 
 ### 4. Branch, bitmap input, core helpers
 
-- [ ] Move the uncommitted work on `develop` to `remove-directory-watcher`: `application.py`, `cli.py`, `config.py`,
+- [x] Move the uncommitted work on `develop` to `remove-directory-watcher`: `application.py`, `cli.py`, `config.py`,
   deleted `ingest/`, `pyproject.toml` without `asyncinotify`, `uv.lock`, ported tests **[v git status]**. Leave
   `target/` and the untracked `tests/unit/cloud_info_calculator/test_zenith_mask.py` out unless they belong to it.
-- [ ] `pyproject.toml`: `pyobs-core>=2.34,<3`, `uv lock`.
-- [ ] `camera/reader.py`: `decode_image(data: bytes, name: str, mtime: float | None = None) -> RawImage`, dispatching
+- [x] `pyproject.toml`: `pyobs-core>=2.34,<3`, `uv lock`.
+- [x] `camera/reader.py`: `decode_image(data: bytes, name: str, mtime: float | None = None) -> RawImage`, dispatching
   on the suffix like `read_image`, `io.BytesIO` for PIL and FITS. `read_image(path)` becomes a thin wrapper. Add
   `RawImage.obs_time: datetime | None = None`.
-- [ ] `application.py`:
+- [x] `application.py`:
   - Register `NewBitmapEvent` with the same handler, accepted from `image_sender`.
   - `_latest` holds `(filename, kind, obs_time)`.
   - `_load`: `vfs.read_image` for FITS; for bitmaps read bytes with `vfs.open_file`, `decode_image` in
     `asyncio.to_thread`.
   - Set `raw.obs_time` from the event (`event.obs_time.to_datetime(timezone=UTC)`).
-- [ ] `camera/profile.py` `obs_time`: if `raw.obs_time` is set, return `raw.obs_time + offset`, no `timezone`
+- [x] `camera/profile.py` `obs_time`: if `raw.obs_time` is set, return `raw.obs_time + offset`, no `timezone`
   applied, so an event's UTC time is never shifted. Otherwise the existing logic, now calling the core helpers.
-- [ ] Delete `obs_time.py` and `tests/unit/test_obs_time.py`, switch `simulation/cli.py` **[v users]**.
+- [x] Delete `obs_time.py` and `tests/unit/test_obs_time.py`, switch `simulation/cli.py` **[v users]**.
+  Done: `simulation/cli.py` kept its own two-line `parse_time` (an argparse helper, not the removed module).
 - Tests:
   - `decode_image` matches `read_image` for PNG/JPEG/TIFF/FITS.
   - Profile: event `obs_time` plus `offset` with `timezone: Africa/Johannesburg` configured, result still UTC-correct.
@@ -188,26 +189,29 @@ That gives pyobs a canonical bitmap format with metadata, without making bitmaps
   - Optional: a real core `ImageWatcherCamera` (`poll: true`, since cloudcover no longer depends on
     `asyncinotify`).
 - Done when: branch exists, tests pass against core 2.34.0, `develop` untouched.
+- **Done** with step 5 in one PR (pyobs-allsky-cloudcover#21), since the end-to-end tests load the examples. The
+  end-to-end bitmap case uses a lossless PNG: JPEG destroys the simulator's Bayer mosaic. Found on the way:
+  astropy doesn't decompress gzip from a file object, `_read_fits` does it now.
 
 ### 5. Finish the removal: examples, docs, MIGRATE_TO_CORE.md
 
-- [ ] Remove `watch:` from all five examples and `example.yaml` **[v present]**. `test_end_to_end.py` loads the
+- [x] Remove `watch:` from all five examples and `example.yaml` **[v present]**. `test_end_to_end.py` loads the
   examples and `Application` rejects `watch` **[v]**, so the end-to-end tests fail until this is done
   **[i, not run]**. Add `image_sender: allskycam` and a companion `ImageWatcherCamera` config
   (`examples/<name>.camera.yaml`) for each.
-- [ ] Every example says that `ImageWatcher` always deletes its inputs (all examples except SAAO have `after: keep`
+- [x] Every example says that `ImageWatcher` always deletes its inputs (all examples except SAAO have `after: keep`
   **[v]**): the capture software must write or export into a spool directory, never its own archive.
-- [ ] `rpi-cm3-wide-indi-allsky.camera.yaml`:
+- [x] `rpi-cm3-wide-indi-allsky.camera.yaml`:
   - `watchpath` indi-allsky's `export`, `pattern: "*/raw_ccd1_*.jpg"`
   - `bitmap_timestamp: {source: filename, filename_format: raw_ccd1_%Y%m%d_%H%M%S.jpg, timezone: Africa/Johannesburg}`
   - `remove_empty_dirs: false` (if added)
   - small `wait_time`, a destination (open point 6)
 
   The cloudcover `camera.timestamp` stays as is (filename, local zone, `offset: 22.5`), as fallback only.
-- [ ] Docs: `docs/source/index.rst:76`, `calibration.rst:15`, `migration.rst:10` **[v]**. 2.0 text: `watch` removed,
+- [x] Docs: `docs/source/index.rst:76`, `calibration.rst:15`, `migration.rst:10` **[v]**. 2.0 text: `watch` removed,
   use `ImageWatcherCamera`; JPEG/PNG/TIFF arrive as `NewBitmapEvent`, and the event's `obs_time` takes precedence
   over `camera.timestamp` (`offset` still applies).
-- [ ] `MIGRATE_TO_CORE.md`: section 2 done (A' plus `NewBitmapEvent`; gap 1 and "Hidden files" resolved via the event
+- [x] `MIGRATE_TO_CORE.md`: section 2 done (A' plus `NewBitmapEvent`; gap 1 and "Hidden files" resolved via the event
   and the pattern; backlog stays open). Section 5 done. "What is left": drop items 1 and 4.
 - Done when: `grep -rn "watch:"` finds nothing outside history, docs build, tests pass.
 

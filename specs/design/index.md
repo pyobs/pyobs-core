@@ -67,6 +67,9 @@ Living architecture/design docs, one per feature or subsystem. Kept around after
   (issue #884; ADRs 0016–0018, all superseded; Repos: pyobs-core, pyobs-web-client)
 - [module_observer_location.md](module_observer_location.md) — module observer-location
   capabilities. *implemented, closed*
+- [newbitmapevent.md](newbitmapevent.md) — `NewBitmapEvent` for JPEG/PNG/TIFF from
+  `ImageWatcherCamera`, passed through unchanged with `obs_time` in the event; `remove_empty_dirs`
+  for `ImageWatcher`. *implemented* (2026-12-01; Repos: pyobs-core, pyobs-allsky-cloudcover, pyobs-gui)
 - [obsnum_fits_header.md](obsnum_fits_header.md) — `OBSNUM` per-night observation counter in FITS
   headers. *implemented, closed* (#738; Repos: pyobs-core, pyobs-portal)
 - [package_versions_fits_header.md](package_versions_fits_header.md) — record loaded pyobs-*

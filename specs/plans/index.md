@@ -422,4 +422,4 @@ Implementation plans, checklist-style. Newest at the bottom.
   (design: `design/icloudcover.md`; Repos: pyobs-core, pyobs-allsky-cloudcover)
 - [2026-12-01-newbitmapevent.md](2026-12-01-newbitmapevent.md) — `NewBitmapEvent` for JPEG/PNG/TIFF from
   `ImageWatcherCamera` (pass-through, `obs_time` in the event), `parse_time` into core, cloudcover drops
-  `DirectoryWatcher`, SAAO migration. **proposed** (Repos: pyobs-core, pyobs-allsky-cloudcover, pyobs-gui)
+  `DirectoryWatcher`, SAAO migration. **steps 1 and 2 done** (design: `design/newbitmapevent.md`; Repos: pyobs-core, pyobs-allsky-cloudcover, pyobs-gui)

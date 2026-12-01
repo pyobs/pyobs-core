@@ -74,10 +74,10 @@ branch until SAAO has run on the new path (6), so a released way to read indi-al
 
 ### 1. `parse_time` into core
 
-- [ ] `pyobs/utils/time.py`: `parse_time(value, timezone=None, time=None) -> datetime` (from cloudcover
+- [x] `pyobs/utils/time.py`: `parse_time(value, timezone=None, time=None) -> datetime` (from cloudcover
   `obs_time.py`) and `time_from_filename(name, fmt, timezone) -> datetime` (strptime-then-zone logic from
   `CameraProfile.obs_time`). Both return aware UTC.
-- [ ] `pyobs/utils/fits.py`: `time_from_header(header, keywords=("DATE-OBS", "DATE_OBS"), timezone=None)`, so
+- [x] `pyobs/utils/fits.py`: `time_from_header(header, keywords=("DATE-OBS", "DATE_OBS"), timezone=None)`, so
   cloudcover can drop `obs_time.py` completely (MIGRATE item 5). Check for an import cycle between `fits.py` and
   `time.py`.
 - Tests: port cloudcover `tests/unit/test_obs_time.py` into `tests/utils/test_time.py` and `tests/utils/test_fits.py`.
@@ -92,7 +92,7 @@ Short design doc `specs/design/newbitmapevent.md`, plus lines in `specs/design/i
 Covers: what "bitmap" means, event fields and wire format, why not a `NewImageEvent` subclass, watcher config
 options, why `_process_file` isn't touched.
 
-- [ ] `pyobs/events/newbitmap.py`: `NewBitmapEvent(Event)`, `version = 1`, `__module__ = "pyobs.events"`.
+- [x] `pyobs/events/newbitmap.py`: `NewBitmapEvent(Event)`, `version = 1`, `__module__ = "pyobs.events"`.
   - `__init__(self, filename: str, image_type: ImageType | None = None, obs_time: Time | None = None,
     exptime: float | None = None, **kwargs)`.
   - `data`: `{"filename", "image_type", "obs_time": obs_time.utc.isot or None, "exptime"}`.
@@ -104,7 +104,7 @@ options, why `_process_file` isn't touched.
     `NewDataEvent` once the GUI shows bitmaps (step 8); that change is cheap, undoing a broken GUI isn't.
   - `exptime` stays in the event (optional, for later sources and for modules writing bitmaps), but the watcher
     doesn't fill it in this plan.
-- [ ] `imagewatchercamera.py`:
+- [x] `imagewatchercamera.py`:
   - New kwargs `bitmap_suffixes: list[str] = [".jpg", ".jpeg", ".png", ".tif", ".tiff"]` and
     `bitmap_timestamp: dict | None = None` with keys `source` (`filename|none`, default `none`),
     `filename_format`, `timezone`. Other sources (EXIF, mtime) only when a camera needs them. Parsed into a
@@ -118,7 +118,7 @@ options, why `_process_file` isn't touched.
   - Timestamp source `filename`: `time_from_filename(basename, ...)`. `none`: no `obs_time`.
   - Any timestamp failure logs a warning (once per reason) and sends `obs_time=None`. Never fails or retries the
     file, matching the existing "event problems are only logged" rule **[v]**.
-- [ ] `ImageWatcher` itself: unchanged, except possibly `remove_empty_dirs` (open point 2, decided in the design
+- [x] `ImageWatcher` itself: unchanged, except possibly `remove_empty_dirs` (open point 2, decided in the design
   doc). If added: constructor flag, default `True` (today's behaviour), checked in `_process_file` before
   `_cleanup_empty_parents`.
 - Tests:
@@ -281,6 +281,9 @@ Revisit with `read_bitmap` or as FITS from a capture-side converter.
 
 - `NewBitmapEvent` subclasses `Event`, not `NewDataEvent`, until the GUI shows bitmaps.
 - Watcher timestamp sources: `filename` and `none` only. EXIF and mtime when a camera needs them.
+- Bitmaps are announced by default when the suffix matches (question 1).
+- `remove_empty_dirs` flag in `ImageWatcher`, default `True` (question 2).
+- `bitmap_image_type` as a watcher config value, default `None` (question 3).
 
 ## Questions for Tim
 

@@ -4,7 +4,10 @@ TODO: write doc
 
 __title__ = "Time"
 
-from datetime import UTC, date, datetime, time, timedelta
+import re
+import zoneinfo
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from datetime import timezone as fixed_timezone
 from typing import cast
 
 import astropy.time
@@ -86,4 +89,96 @@ class Time(astropy.time.Time):
         return sunset.to_datetime(timezone=timezone).date()
 
 
-__all__ = ["Time"]
+_ISO_TIMESTAMP = re.compile(
+    r"^\s*(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?)?\s*(Z|[+-]\d{2}:?\d{2})?\s*$"
+)
+_TIME_OF_DAY = re.compile(r"^\s*(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?\s*$")
+
+
+def _zone(timezone: str | tzinfo | None) -> tzinfo:
+    """Time zone from a name (e.g. "Europe/Berlin"), a tzinfo, or None for UTC."""
+    if timezone is None:
+        return UTC
+    if isinstance(timezone, tzinfo):
+        return timezone
+    return UTC if timezone.upper() == "UTC" else zoneinfo.ZoneInfo(timezone)
+
+
+def _microseconds(fraction: str | None) -> int:
+    """Fractional seconds with any number of digits (N.I.N.A. writes 7), rounded to microseconds."""
+    if not fraction:
+        return 0
+    return min(999999, round(int(fraction) / 10 ** (len(fraction) - 6)))
+
+
+def parse_time(value: str, timezone: str | tzinfo | None = None, time_of_day: str | None = None) -> datetime:
+    """Parse an ISO 8601 like timestamp, as written by third-party capture software, into an aware UTC datetime.
+
+    More lenient than :class:`astropy.time.Time`: accepts a ``T`` or space separator, missing seconds, any number of
+    fractional digits, a ``Z`` or ``+hh:mm`` suffix, and a date only, in which case ``time_of_day`` gives the time
+    (the old FITS ``DATE-OBS`` plus ``TIME-OBS`` convention).
+
+    Args:
+        value: Timestamp, e.g. "2024-03-09T03:05:09.1234567" or "2024-03-09 05:05+02:00".
+        timezone: Zone of timestamps that don't carry one, as a name (e.g. "Europe/Berlin") or tzinfo. Default UTC.
+        time_of_day: Time of day, e.g. "03:05:09.5", if ``value`` holds a date only.
+
+    Returns:
+        Timestamp as aware datetime in UTC.
+
+    Raises:
+        ValueError: If the timestamp can't be parsed, or holds a date only and no ``time_of_day`` is given.
+    """
+    m = _ISO_TIMESTAMP.match(value)
+    if m is None:
+        raise ValueError(f"Can't parse timestamp {value!r}.")
+    year, month, day, hh, mm, ss, fraction, zone = m.groups()
+    if hh is None:
+        if time_of_day is None:
+            raise ValueError(f"Timestamp {value!r} has no time of day.")
+        t = _TIME_OF_DAY.match(time_of_day)
+        if t is None:
+            raise ValueError(f"Can't parse time of day {time_of_day!r}.")
+        hh, mm, ss, fraction = t.groups()
+
+    tz: tzinfo
+    if zone is None:
+        tz = _zone(timezone)
+    elif zone == "Z":
+        tz = UTC
+    else:
+        sign = 1 if zone[0] == "+" else -1
+        digits = zone[1:].replace(":", "")
+        tz = fixed_timezone(sign * timedelta(hours=int(digits[:2]), minutes=int(digits[2:])))
+
+    local = datetime(
+        int(year), int(month), int(day), int(hh), int(mm), int(ss or 0), _microseconds(fraction), tzinfo=tz
+    )
+    return local.astimezone(UTC)
+
+
+def time_from_filename(filename: str, fmt: str, timezone: str | tzinfo | None = None) -> datetime:
+    """Parse a timestamp from a file name.
+
+    Args:
+        filename: File name (a path is reduced to its last component).
+        fmt: :func:`~datetime.datetime.strptime` format of the whole file name, e.g. "allsky_%Y%m%d-%H%M%S.jpg".
+        timezone: Zone of the timestamp in the name, unless the format contains one (``%z``). Default UTC.
+
+    Returns:
+        Timestamp as aware datetime in UTC.
+
+    Raises:
+        ValueError: If the file name doesn't match the format.
+    """
+    name = filename.rsplit("/", 1)[-1]
+    try:
+        parsed = datetime.strptime(name, fmt)
+    except ValueError:
+        raise ValueError(f"File name {name!r} doesn't match {fmt!r}.") from None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=_zone(timezone))
+    return parsed.astimezone(UTC)
+
+
+__all__ = ["Time", "parse_time", "time_from_filename"]

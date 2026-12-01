@@ -9,6 +9,14 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Added
+
+- `ImageWatcher` (and `ImageWatcherCamera`): `keep` (default `False`) leaves processed files in
+  `watchpath`, e.g. to watch the archive of capture software that can't write into a directory of its
+  own. The newest file handled is remembered in `/pyobs/modules/<module name>/imagewatcher.yaml` in the
+  VFS, so a restart only processes newer files; on the first start, files already there are skipped.
+  Needs `watchpath` on a local root. Design: `specs/design/imagewatcher-keep.md`.
+
 ## [2.34.0] - 2026-12-01
 
 ### Added

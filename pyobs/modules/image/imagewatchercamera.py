@@ -59,7 +59,8 @@ class ImageWatcherCamera(ImageWatcher, ICamera):
     """An :class:`~pyobs.modules.image.ImageWatcher` that publishes the FITS images it finds like a camera.
 
     Works like :class:`~pyobs.modules.image.ImageWatcher` (copy new files from ``watchpath`` to all
-    ``destinations``, send a :class:`~pyobs.events.FileWrittenEvent` for each, delete the file), and in addition
+    ``destinations``, send a :class:`~pyobs.events.FileWrittenEvent` for each, delete the file unless ``keep``
+    is set), and in addition
     sends a :class:`~pyobs.events.NewImageEvent` for every destination a file was written to, if that file is
     really a FITS image: its name has a FITS suffix, its content parses as FITS, and it contains an HDU with image
     data of at least two dimensions. Other files are still copied, just not announced as images. The event's

@@ -50,7 +50,9 @@ class ImageWatcher(Module):
     """Watch for new files and write them to all given destinations.
 
     Watches a path for new files and stores them in all given destinations. Only if all operations were successful,
-    the file is deleted.
+    the file is deleted -- unless ``keep`` is set: then it stays, and a mark in a state file
+    (``/pyobs/modules/<module name>/imagewatcher.yaml``) remembers the newest file handled, so a restart doesn't
+    process the whole directory again.
 
     New files are not processed immediately, but only after a wait time (``wait_time``) has passed since they were
     detected. This is mainly to make sure the file is fully written before it is read: while the inotify watcher
@@ -82,6 +84,7 @@ class ImageWatcher(Module):
         error_after: int = 1800,
         backoff_cap: int = 3600,
         remove_empty_dirs: bool = True,
+        keep: bool = False,
         **kwargs: Any,
     ):
         """Create a new image watcher.
@@ -120,6 +123,12 @@ class ImageWatcher(Module):
                 Turn it off if the software writing the files creates a directory and writes into it later, and
                 might do so right after a file was removed from it (e.g. one directory per hour with a frame every
                 minute): removing the directory in between would make its write fail.
+            keep: Don't delete files once processed, e.g. when watching the archive of capture software that can't
+                write into a directory of its own. The newest file handled (by mtime, then relative path) is
+                remembered in ``/pyobs/modules/<module name>/imagewatcher.yaml`` in the VFS, and on start only
+                newer files are processed. On the very first start (no state file yet), files already there are
+                skipped. Files appearing while running are processed as usual. Needs ``watchpath`` on a local
+                root, for the modification times. ``remove_empty_dirs`` doesn't apply.
 
         Note:
             A failure is either transient (retried forever, with the backoff/``error_after`` behavior above) or
@@ -162,6 +171,10 @@ class ImageWatcher(Module):
         self._error_after = error_after
         self._backoff_cap = backoff_cap
         self._remove_empty_dirs = remove_empty_dirs
+        self._keep = keep
+        # keep mode: local directory of watchpath, and the newest file handled as (mtime, path relative to watchpath)
+        self._local_watchpath: str | None = None
+        self._mark: tuple[float, str] | None = None
         self._retry: dict[str, _RetryState] = {}
         self.current_file: CurrentFile | None = None
 
@@ -259,10 +272,17 @@ class ImageWatcher(Module):
         if self._comm is not None:
             await self.comm.register_event(FileWrittenEvent)
 
+        # in keep mode, find out which files were handled before
+        if self._keep:
+            self._local_watchpath = await self.vfs.local_path(self._watchpath)
+            self._mark = await self._load_mark()
+
         # add all files from directory to queue (recursive, so subdirectories are picked up too;
         # unfiltered by pattern here -- add_file is the single point of pattern filtering, same as
         # inotify mode)
         for filename in await self.vfs.find(self._watchpath, "*"):
+            if self._keep and not await self._newer_than_mark(filename):
+                continue
             await self.add_file(os.path.join(self._watchpath, filename))
 
     async def close(self) -> None:
@@ -332,6 +352,10 @@ class ImageWatcher(Module):
         Args:
             filename: Local filename of the file to process.
         """
+        # in keep mode, the mark the file sets once it's done; taken before reading, so a later change of the file
+        # is never covered by it
+        mark = await asyncio.to_thread(self._file_mark, filename) if self._keep else None
+
         # get file data
         async with self.vfs.open_file(filename, "rb") as fd:
             data = await fd.read()
@@ -383,7 +407,22 @@ class ImageWatcher(Module):
             if not await self.process_extra(filename):
                 raise RuntimeError(f"process_extra rejected {filename}.")
 
-        # close and delete files
+        # keep the file and remember it, or delete it
+        if mark is not None:
+            await self._advance_mark(mark)
+        else:
+            await self._remove_file(filename)
+
+        # cleanup extra -- the file has already been removed from watchpath (unless kept) and copied to every
+        # destination by this point, so a failure here can't be fixed by re-running the pipeline
+        # (it would just re-read a now-deleted file); log it and move on instead of re-queueing.
+        try:
+            await self.cleanup_extra(filename)
+        except Exception:
+            log.error("cleanup_extra failed for %s (file already transferred, not retrying).", filename)
+
+    async def _remove_file(self, filename: str) -> None:
+        """Delete a processed file from watchpath, and the parent directories it left empty."""
         log.info("Removing file from watch directory...")
         if not await self.vfs.remove(filename):
             log.warning("Could not delete %s.", filename)
@@ -391,13 +430,63 @@ class ImageWatcher(Module):
             # clean up any now-empty parent directories the file left behind
             await self._cleanup_empty_parents(filename)
 
-        # cleanup extra -- the file has already been removed from watchpath and copied to every
-        # destination by this point, so a failure here can't be fixed by re-running the pipeline
-        # (it would just re-read a now-deleted file); log it and move on instead of re-queueing.
+    @property
+    def _state_file(self) -> str:
+        """VFS path of the keep-mode state file. Computed lazily, the module name depends on comm."""
+        return f"/pyobs/modules/{self.name or 'imagewatcher'}/imagewatcher.yaml"
+
+    def _relative(self, filename: str) -> str:
+        """Path of a file below watchpath, relative to it."""
+        return str(PurePosixPath(filename).relative_to(self._watchpath))
+
+    def _file_mark(self, filename: str) -> tuple[float, str]:
+        """(mtime, relative path) of a file in watchpath. Blocking, run it in a thread."""
+        if self._local_watchpath is None:
+            raise RuntimeError("Keep mode needs the local watch path, set in open().")
+        rel = self._relative(filename)
+        return os.stat(os.path.join(self._local_watchpath, rel)).st_mtime, rel
+
+    async def _newer_than_mark(self, rel: str) -> bool:
+        """Whether a file found by the initial scan (path relative to watchpath) is newer than the mark."""
+        if self._mark is None:
+            return True
         try:
-            await self.cleanup_extra(filename)
-        except Exception:
-            log.error("cleanup_extra failed for %s (file already transferred, not retrying).", filename)
+            mark = await asyncio.to_thread(self._file_mark, os.path.join(self._watchpath, rel))
+        except OSError:
+            # gone already, or not a regular file; add_file and the worker deal with it
+            return True
+        return mark > self._mark
+
+    async def _load_mark(self) -> tuple[float, str]:
+        """Read the mark from the state file. Without a usable one, start at the current time, so files already in
+        watchpath are skipped, and save that."""
+        try:
+            state = await self.vfs.read_yaml(self._state_file)
+            return float(state["mtime"]), str(state["path"])
+        except FileNotFoundError:
+            log.info("No state file %s yet, skipping files already in %s.", self._state_file, self._watchpath)
+        except Exception as e:
+            log.warning(
+                "Can't read state file %s (%s), skipping files already in %s.", self._state_file, e, self._watchpath
+            )
+        mark = (time.time(), "")
+        await self._save_mark(mark)
+        return mark
+
+    async def _advance_mark(self, mark: tuple[float, str]) -> None:
+        """Move the mark forward to a file just processed, if it's newer, and save it."""
+        if self._mark is not None and mark <= self._mark:
+            return
+        self._mark = mark
+        await self._save_mark(mark)
+
+    async def _save_mark(self, mark: tuple[float, str]) -> None:
+        """Write the mark to the state file. A failure is only logged: the file it's written for was transferred
+        already, and failing it would transfer it again."""
+        try:
+            await self.vfs.write_yaml(self._state_file, {"mtime": mark[0], "path": mark[1]})
+        except Exception as e:
+            log.warning("Could not write state file %s: %s", self._state_file, e)
 
     async def _send_file_written(self, filename: str) -> None:
         """Send a FileWrittenEvent. A failure is only logged: raising here would make ``_handle_failure`` re-queue

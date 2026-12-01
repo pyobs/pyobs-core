@@ -119,8 +119,8 @@ now within `zenith_radius` of the zenith, not above an altitude.
   if it grows beyond a label.
 - [ ] All-sky image with cloud, extinction and limiting-magnitude overlays: planned in
   pyobs-allsky-cloudcover's `MIGRATE_TO_CORE.md`, item 9 (overlay product in cloudcover, overlay layers in
-  qfitswidget, `CloudCoverWidget` in pyobs-gui). Open: an `image` field in `CloudCoverState` (2.34) or a
-  `NewImageEvent`.
+  qfitswidget, `CloudCoverWidget` in pyobs-gui). The GUI gets the product via a `NewImageEvent` from cloudcover,
+  so no core change.
 
 ## Not in this plan
 

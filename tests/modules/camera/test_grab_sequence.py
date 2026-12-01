@@ -181,7 +181,9 @@ async def test_grab_sequence_skips_delay_after_last_grab() -> None:
 
     camera.grab_data = fake_grab_data
 
-    await asyncio.wait_for(camera.grab_sequence(1, delay=10), timeout=1.0)
+    # plain await: on Python 3.11, wait_for() runs the call in a task of its own, which lets the
+    # sequence finish (and clear _sequence_task) before we get here
+    await camera.grab_sequence(1, delay=10)
     assert camera._sequence_task is not None
     await asyncio.wait_for(camera._sequence_task, timeout=1.0)
 

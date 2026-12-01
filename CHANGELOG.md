@@ -9,6 +9,12 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Fixed
+
+- `pyobs.utils.publisher` can be imported without pandas (only in the `full` extra): `CsvPublisher` imports it
+  when called. Before, any publisher import failed in an install without `full`. Step 1 of
+  `specs/plans/2026-12-01-influx-buffered-publisher.md`.
+
 ## [2.35.0] - 2026-12-01
 
 ### Added

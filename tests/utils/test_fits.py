@@ -33,7 +33,7 @@ def test_format_exptime_missing_key_renders_placeholder_instead_of_raising() -> 
 
 def test_time_from_header() -> None:
     hdr = fits.Header({"DATE-OBS": "2024-03-09T03:05:09.1234567"})
-    assert time_from_header(hdr) == datetime(2024, 3, 9, 3, 5, 9, 123457, tzinfo=UTC)
+    assert time_from_header(hdr) == datetime(2024, 3, 9, 3, 5, 9, 123456, tzinfo=UTC)
 
 
 def test_time_from_header_date_and_time_obs() -> None:

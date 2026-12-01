@@ -46,6 +46,10 @@ class XmppClient(slixmpp.ClientXMPP):
         self._jid_conflict = False
         self._conflict_reason: str | None = None
 
+        # failed connection attempts since the last successful one -- see _connection_failed()
+        self._failed_connects = 0
+        self._last_connect_error: str | None = None
+
         # module startup gating -- see send_presence()/mark_ready() below
         self._module_ready = False
 
@@ -70,6 +74,8 @@ class XmppClient(slixmpp.ClientXMPP):
         self.add_event_handler("failed_auth", lambda ev: self._auth(False))
         self.add_event_handler("failed_all_auth", self.failed_all_auth)
         self.add_event_handler("stream_error", self._stream_error)
+        self.add_event_handler("connection_failed", self._connection_failed)
+        self.add_event_handler("connected", self._connection_established)
 
     def send_presence(self, *args: Any, **kwargs: Any) -> Any:
         """Override slixmpp's send_presence to hold back every presence broadcast -- the initial
@@ -185,6 +191,27 @@ class XmppClient(slixmpp.ClientXMPP):
         log.error("All authentication attempts failed.")
         self._auth_success = False
         self._auth_event.set()
+
+    def _connection_failed(self, error: Any) -> None:
+        """A TCP/TLS connection attempt failed (server down, wrong host, no DNS record).
+
+        slixmpp only logs this at debug level and keeps retrying with backoff, so without this
+        a module that can't reach its server would wait in wait_connect() without saying
+        anything. Log the first failure, every change of reason, and every 10th repeat, so a
+        long outage doesn't flood the log.
+        """
+        self._failed_connects += 1
+        reason = str(error)
+        if self._failed_connects == 1 or reason != self._last_connect_error or self._failed_connects % 10 == 0:
+            log.warning("Could not connect to XMPP server (attempt %d, retrying): %s", self._failed_connects, reason)
+        self._last_connect_error = reason
+
+    def _connection_established(self, event: Any) -> None:
+        """TCP/TLS connection is up, reset the failure count from _connection_failed()."""
+        if self._failed_connects > 0:
+            log.info("Connected to XMPP server after %d failed attempts.", self._failed_connects)
+        self._failed_connects = 0
+        self._last_connect_error = None
 
 
 __all__ = ["XmppClient"]

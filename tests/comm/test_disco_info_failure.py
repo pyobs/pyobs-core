@@ -260,7 +260,7 @@ def _event_msg(node: str, age: float) -> Any:
 async def test_old_event_drop_is_logged(caplog: pytest.LogCaptureFixture) -> None:
     comm = XmppComm(jid="user@example.com")
     node = XmppComm._event_node("peer", LogEvent)
-    with patch.object(comm, "_send_event_to_module") as send, caplog.at_level(logging.INFO):
+    with patch.object(comm, "_send_event_to_module") as send, caplog.at_level(logging.DEBUG):
         await comm._handle_event(_event_msg(node, age=31.0), node)
     send.assert_not_called()
     assert "Dropping LogEvent from peer" in caplog.text

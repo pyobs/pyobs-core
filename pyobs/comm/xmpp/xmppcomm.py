@@ -1181,7 +1181,7 @@ class XmppComm(Comm):
         if age > 30:
             # event is more than 30 seconds old, ignore it
             # we do this do avoid resent events after a reconnect
-            log.info("Dropping %s from %s, %.1f s old.", type(event).__name__, from_module, age)
+            log.debug("Dropping %s from %s, %.1f s old.", type(event).__name__, from_module, age)
             return
 
         # send it to module

@@ -217,14 +217,18 @@ That gives pyobs a canonical bitmap format with metadata, without making bitmaps
 
 ### 6. SAAO migration (ROTSE mast)
 
-The live config is on the host, not in this workspace **[i]**.
+The live config is on the host, not in this workspace **[i]**. Nobody here has access; the install waits for someone
+who has.
 
+- [x] Configs prepared: cloudcover `deploy/saao/` (`9b6618a`), with a README holding the steps below in detail.
+  XMPP between `allskycam` and `cloudcover`, an `HttpFileCache` (10 frames) as destination, all three modules on
+  the Pi (question 4). The core modules run from a separate venv with `pyobs-core==2.35.0`, `pandas` and
+  `asyncinotify` (enough to import them **[v x86_64]**, not `[full]`). `config.yaml` is the repo example, to be
+  merged with the live config.
 - [ ] Before: note installed cloudcover commit and core version, copy the live config to `config.yaml.watch-bak`,
   keep the last nights' results/log for comparison.
-- [ ] Install core 2.34.0 with `asyncinotify` (`pyobs-core[full]`, `asyncinotify` alone, or `poll: true`; cloudcover
-  no longer pulls it in **[v]**), then cloudcover from `remove-directory-watcher` (pinned commit).
-- [ ] Set up comm (open point 5), the `ImageWatcherCamera` from step 5 and the destination. In cloudcover drop
-  `watch:`, add `image_sender`.
+- [ ] Install: cloudcover `develop` (pulls core 2.35.0), the separate venv, configs and user units from
+  `deploy/saao/`. Needs an XMPP server and the accounts `allskycam` and `cloudcover`.
 - [ ] Check during one night:
   - event `obs_time` equals the JPEG name minus 2 h, cloudcover `obs_time` that plus 22.5 s
   - results comparable to earlier nights
@@ -232,7 +236,8 @@ The live config is on the host, not in this workspace **[i]**.
   - disk and memory flat
 - [ ] Rollback: stop both modules, reinstall the noted versions, restore `config.yaml.watch-bak`. JPEGs left in
   `export/` are picked up by the old watcher (newest only, `process_existing`) **[v old code]**.
-- [ ] After a good night: merge `remove-directory-watcher` into `develop`.
+- ~~After a good night: merge `remove-directory-watcher` into `develop`.~~ Merged before the migration (cloudcover
+  #21); `develop` has no `watch:` any more, so the mast can't take cloudcover updates until this step is done.
 
 ### 7. Cloudcover release
 
@@ -294,7 +299,8 @@ Revisit with `read_bitmap` or as FITS from a capture-side converter.
 1. Announce bitmaps by default when the suffix matches (proposed), or only when bitmap options are configured?
 2. Is the `remove_empty_dirs` flag in `ImageWatcher` acceptable, as the only change to the hardened module?
 3. `image_type` for bitmaps as a watcher config value (`bitmap_image_type`), or left empty?
-4. SAAO: XMPP or `MultiModule`/`LocalComm`? Cloudcover on the same machine as indi-allsky? `HttpFileCache` or tmpfs?
+4. ~~SAAO: XMPP or `MultiModule`/`LocalComm`? Cloudcover on the same machine as indi-allsky? `HttpFileCache` or tmpfs?~~
+   XMPP and `HttpFileCache`; all on the Pi is assumed, not confirmed.
 5. indi-allsky: temp files in `export/`? EXIF (`DateTimeOriginal`, `ExposureTime`)? Does it expire `export/`?
 6. `read_bitmap`/`write_bitmap` deferred until a second consumer exists?
 7. Step 9 (`allsky2fits.py`) wanted at all?

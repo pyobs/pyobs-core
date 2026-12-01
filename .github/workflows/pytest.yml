@@ -5,7 +5,7 @@ on:
   pull_request:
 
 jobs:
-  test:
+  pytest:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -30,3 +30,13 @@ jobs:
         run: uv run pytest tests
         env:
           CI: true
+
+  # the ruleset requires a check named "test"; this one reports the result of all Python versions,
+  # so versions can be added or dropped without changing the ruleset
+  test:
+    needs: pytest
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check all Python versions passed
+        run: test "${{ needs.pytest.result }}" = "success"

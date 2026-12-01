@@ -117,6 +117,10 @@ now within `zenith_radius` of the zenith, not above an altitude.
 - [ ] A small widget or status line for `ICloudCover` state (total, zenith, extinction, age of `obs_time`),
   following `weatherwidget.py` and its registration in `mainwindow.py`. Own plan in pyobs-gui's `specs/`
   if it grows beyond a label.
+- [ ] All-sky image with cloud, extinction and limiting-magnitude overlays: planned in
+  pyobs-allsky-cloudcover's `MIGRATE_TO_CORE.md`, item 9 (overlay product in cloudcover, overlay layers in
+  qfitswidget, `CloudCoverWidget` in pyobs-gui). Open: an `image` field in `CloudCoverState` (2.34) or a
+  `NewImageEvent`.
 
 ## Not in this plan
 

@@ -423,3 +423,7 @@ Implementation plans, checklist-style. Newest at the bottom.
 - [2026-12-01-newbitmapevent.md](2026-12-01-newbitmapevent.md) — `NewBitmapEvent` for JPEG/PNG/TIFF from
   `ImageWatcherCamera` (pass-through, `obs_time` in the event), `parse_time` into core, cloudcover drops
   `DirectoryWatcher`, SAAO migration. **steps 1 to 5 done, step 6 configs ready (install pending)** (design: `design/newbitmapevent.md`; Repos: pyobs-core, pyobs-allsky-cloudcover, pyobs-gui)
+- [2026-12-01-influx-buffered-publisher.md](2026-12-01-influx-buffered-publisher.md) — `InfluxPublisher` and
+  `BufferedPublisher` in core (`time=` as point time), `pyobs.utils.publisher` importable without pandas,
+  cloudcover's `measurement_log` replaced by a `publisher` option. **proposed** (Repos: pyobs-core,
+  pyobs-allsky-cloudcover, pytel-dev)

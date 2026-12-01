@@ -9,6 +9,8 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+## [2.35.0] - 2026-12-01
+
 ### Added
 
 - `ImageWatcher` (and `ImageWatcherCamera`): `keep` (default `False`) leaves processed files in

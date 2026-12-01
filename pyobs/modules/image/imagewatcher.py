@@ -81,6 +81,7 @@ class ImageWatcher(Module):
         *,
         error_after: int = 1800,
         backoff_cap: int = 3600,
+        remove_empty_dirs: bool = True,
         **kwargs: Any,
     ):
         """Create a new image watcher.
@@ -115,6 +116,10 @@ class ImageWatcher(Module):
                 continues.
             backoff_cap: Maximum seconds between retries of a file that keeps failing transiently. The interval
                 starts at ``wait_time`` and doubles on each failure up to this cap.
+            remove_empty_dirs: Whether to remove subdirectories of ``watchpath`` that a processed file left empty.
+                Turn it off if the software writing the files creates a directory and writes into it later, and
+                might do so right after a file was removed from it (e.g. one directory per hour with a frame every
+                minute): removing the directory in between would make its write fail.
 
         Note:
             A failure is either transient (retried forever, with the backoff/``error_after`` behavior above) or
@@ -156,6 +161,7 @@ class ImageWatcher(Module):
         self._flatten = flatten
         self._error_after = error_after
         self._backoff_cap = backoff_cap
+        self._remove_empty_dirs = remove_empty_dirs
         self._retry: dict[str, _RetryState] = {}
         self.current_file: CurrentFile | None = None
 
@@ -381,7 +387,7 @@ class ImageWatcher(Module):
         log.info("Removing file from watch directory...")
         if not await self.vfs.remove(filename):
             log.warning("Could not delete %s.", filename)
-        else:
+        elif self._remove_empty_dirs:
             # clean up any now-empty parent directories the file left behind
             await self._cleanup_empty_parents(filename)
 

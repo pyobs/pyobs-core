@@ -420,3 +420,6 @@ Implementation plans, checklist-style. Newest at the bottom.
 - [2026-11-30-icloudcover.md](2026-11-30-icloudcover.md) — `ICloudCover` interface in core and its
   implementation in `pyobs-allsky-cloudcover`; drops the HTTP server and the field evaluators. **steps 1 to 8 done**
   (design: `design/icloudcover.md`; Repos: pyobs-core, pyobs-allsky-cloudcover)
+- [2026-12-01-newbitmapevent.md](2026-12-01-newbitmapevent.md) — `NewBitmapEvent` for JPEG/PNG/TIFF from
+  `ImageWatcherCamera` (pass-through, `obs_time` in the event), `parse_time` into core, cloudcover drops
+  `DirectoryWatcher`, SAAO migration. **steps 1 and 2 done** (design: `design/newbitmapevent.md`; Repos: pyobs-core, pyobs-allsky-cloudcover, pyobs-gui)

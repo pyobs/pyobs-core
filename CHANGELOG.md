@@ -9,6 +9,29 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+## [2.34.0] - 2026-12-01
+
+### Added
+
+- `pyobs.utils.time.parse_time()`: timestamp parsing for files from third-party capture software,
+  based on `datetime.fromisoformat` (space or `T`, missing seconds, more than six fractional digits,
+  `Z`/offsets), plus zone-less values in a given zone and a date with a separate time of day;
+  returns aware UTC.
+  `pyobs.utils.time.time_from_filename()` parses a timestamp from a file name with a strptime
+  format and zone, and `pyobs.utils.fits.time_from_header()` reads `DATE-OBS` (or other keywords,
+  with `TIME-OBS`) through `parse_time()`. Moved from pyobs-allsky-cloudcover. Plan:
+  `specs/plans/2026-12-01-newbitmapevent.md`, step 1.
+- `pyobs.events.NewBitmapEvent`: a new non-FITS image (JPEG, PNG, TIFF), with `filename`,
+  `image_type`, `obs_time` (UTC) and `exptime`. Not a `NewDataEvent`, so existing FITS consumers
+  don't receive it.
+- `ImageWatcherCamera` announces bitmaps with `NewBitmapEvent` for every destination. New options
+  `bitmap_suffixes` (default `.jpg .jpeg .png .tif .tiff`, `[]` turns it off), `bitmap_timestamp`
+  (observation time from the file name) and `bitmap_image_type`. Files are still copied unchanged;
+  `grab_data` and `NewImageEvent` stay FITS only.
+- `ImageWatcher`: `remove_empty_dirs` (default `True`) to keep subdirectories of `watchpath` that a
+  processed file left empty, for software that writes into directories it created earlier. Design:
+  `specs/design/newbitmapevent.md`.
+
 ## [2.33.0] - 2026-11-30
 
 ### Added

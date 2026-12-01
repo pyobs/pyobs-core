@@ -4,7 +4,8 @@ TODO: write doc
 
 __title__ = "Time"
 
-from datetime import UTC, date, datetime, time, timedelta
+import zoneinfo
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import cast
 
 import astropy.time
@@ -86,4 +87,78 @@ class Time(astropy.time.Time):
         return sunset.to_datetime(timezone=timezone).date()
 
 
-__all__ = ["Time"]
+def _zone(timezone: str | tzinfo | None) -> tzinfo:
+    """Time zone from a name (e.g. "Europe/Berlin"), a tzinfo, or None for UTC."""
+    if timezone is None:
+        return UTC
+    if isinstance(timezone, tzinfo):
+        return timezone
+    return UTC if timezone.upper() == "UTC" else zoneinfo.ZoneInfo(timezone)
+
+
+def parse_time(value: str, timezone: str | tzinfo | None = None, time_of_day: str | None = None) -> datetime:
+    """Parse an ISO 8601 timestamp, as written by third-party capture software, into an aware UTC datetime.
+
+    Uses :meth:`datetime.datetime.fromisoformat`, so it accepts a ``T`` or space separator, missing seconds, more
+    than six fractional digits (cut to microseconds), and a ``Z`` or ``+hh:mm`` suffix, which
+    :class:`astropy.time.Time` doesn't. In addition, it takes zone-less timestamps to be in ``timezone``, and a date
+    only together with ``time_of_day`` (the old FITS ``DATE-OBS`` plus ``TIME-OBS`` convention) instead of silently
+    using midnight.
+
+    Args:
+        value: Timestamp, e.g. "2024-03-09T03:05:09.1234567" or "2024-03-09 05:05+02:00".
+        timezone: Zone of timestamps that don't carry one, as a name (e.g. "Europe/Berlin") or tzinfo. Default UTC.
+        time_of_day: Time of day, e.g. "03:05:09.5", if ``value`` holds a date only.
+
+    Returns:
+        Timestamp as aware datetime in UTC.
+
+    Raises:
+        ValueError: If the timestamp can't be parsed, or holds a date only and no ``time_of_day`` is given.
+    """
+    value = value.strip()
+    try:
+        day = date.fromisoformat(value)
+    except ValueError:
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError:
+            raise ValueError(f"Can't parse timestamp {value!r}.") from None
+    else:
+        if time_of_day is None:
+            raise ValueError(f"Timestamp {value!r} has no time of day.")
+        try:
+            parsed = datetime.combine(day, time.fromisoformat(time_of_day.strip()))
+        except ValueError:
+            raise ValueError(f"Can't parse time of day {time_of_day!r}.") from None
+
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=_zone(timezone))
+    return parsed.astimezone(UTC)
+
+
+def time_from_filename(filename: str, fmt: str, timezone: str | tzinfo | None = None) -> datetime:
+    """Parse a timestamp from a file name.
+
+    Args:
+        filename: File name (a path is reduced to its last component).
+        fmt: :func:`~datetime.datetime.strptime` format of the whole file name, e.g. "allsky_%Y%m%d-%H%M%S.jpg".
+        timezone: Zone of the timestamp in the name, unless the format contains one (``%z``). Default UTC.
+
+    Returns:
+        Timestamp as aware datetime in UTC.
+
+    Raises:
+        ValueError: If the file name doesn't match the format.
+    """
+    name = filename.rsplit("/", 1)[-1]
+    try:
+        parsed = datetime.strptime(name, fmt)
+    except ValueError:
+        raise ValueError(f"File name {name!r} doesn't match {fmt!r}.") from None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=_zone(timezone))
+    return parsed.astimezone(UTC)
+
+
+__all__ = ["Time", "parse_time", "time_from_filename"]

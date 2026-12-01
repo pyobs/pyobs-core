@@ -1222,3 +1222,36 @@ async def test_open_registers_file_written_event() -> None:
     await watcher.open()
 
     watcher._comm.register_event.assert_any_call(FileWrittenEvent)  # type: ignore[union-attr]
+
+
+# ── remove_empty_dirs ────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("remove_empty_dirs", [True, False])
+async def test_remove_empty_dirs(remove_empty_dirs) -> None:
+    watcher = ImageWatcher(
+        watchpath="/watch",
+        destinations=["/dest"],
+        wait_time=0,
+        remove_empty_dirs=remove_empty_dirs,
+        comm=DummyComm(),
+        vfs=MagicMock(spec=VirtualFileSystem),
+    )
+    read_ctx, write_ctx = make_read_write_ctx(b"data")
+    watcher._vfs.open_file = MagicMock(side_effect=lambda f, mode: read_ctx if mode == "rb" else write_ctx)
+    watcher._vfs.remove = AsyncMock(return_value=True)
+    watcher._vfs.rmdir = AsyncMock(return_value=True)
+    watcher._queue.put_nowait(("/watch/2026/12/01/frame.jpg", 0.0))
+
+    await run_worker(watcher)
+
+    watcher._vfs.remove.assert_called_once_with("/watch/2026/12/01/frame.jpg")
+    if remove_empty_dirs:
+        assert [c.args[0] for c in watcher._vfs.rmdir.call_args_list] == [
+            "/watch/2026/12/01",
+            "/watch/2026/12",
+            "/watch/2026",
+        ]
+    else:
+        watcher._vfs.rmdir.assert_not_called()

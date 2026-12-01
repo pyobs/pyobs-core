@@ -52,6 +52,9 @@ Living architecture/design docs, one per feature or subsystem. Kept around after
 - [irobotic.md](irobotic.md) — `IRobotic` (executor) / `IRoboticScheduler` (planner) interfaces
   and GUI widgets for robotic modules. *implemented, closed* (#825; Repos: pyobs-core,
   pyobs-gui)
+- [imagewatcher-keep.md](imagewatcher-keep.md) — `keep` for `ImageWatcher`: leave processed files in
+  place, remember the newest one handled in a state file under `/pyobs/modules/<name>/`. *implemented*
+  (2026-12-01; Repos: pyobs-core, pyobs-allsky-cloudcover)
 - [istructuredconfig.md](istructuredconfig.md) — `IStructuredConfig` bulk structured config.
   *implemented* (pyobs-core `IStructuredConfig.py` + `config_schema.py`, 2026-07-10; consumer:
   pyobs-iagvt's FTS module — see doc status for the pydantic/consumer evolutions)

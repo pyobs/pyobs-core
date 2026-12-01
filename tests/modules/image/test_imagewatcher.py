@@ -3,12 +3,14 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import os
 import time
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import numpy as np
 import pytest
+import yaml
 from astropy.io import fits
 
 from pyobs.comm.dummy import DummyComm
@@ -1255,3 +1257,182 @@ async def test_remove_empty_dirs(remove_empty_dirs) -> None:
         ]
     else:
         watcher._vfs.rmdir.assert_not_called()
+
+
+# ── keep ─────────────────────────────────────────────────────────────────────
+
+
+def make_keep_watcher(tmp_path: Path, **kwargs) -> ImageWatcher:
+    """A keep-mode watcher on real local directories: watch/, dest/ and the pyobs root storage/."""
+    for d in ("watch", "dest", "storage"):
+        (tmp_path / d).mkdir(exist_ok=True)
+    return ImageWatcher(
+        watchpath="/watch/",
+        destinations=["/dest/"],
+        wait_time=0,
+        poll=True,
+        poll_interval=3600,  # only the initial scan and add_file find files
+        keep=True,
+        comm=DummyComm(),
+        vfs={
+            "class": "pyobs.vfs.VirtualFileSystem",
+            "roots": {
+                "watch": {"class": "pyobs.vfs.LocalFile", "root": str(tmp_path / "watch")},
+                "dest": {"class": "pyobs.vfs.LocalFile", "root": str(tmp_path / "dest")},
+                "pyobs": {"class": "pyobs.vfs.LocalFile", "root": str(tmp_path / "storage")},
+            },
+        },
+        **kwargs,
+    )
+
+
+def write_file(path: Path, mtime: float, data: bytes = b"data") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    os.utime(path, (mtime, mtime))
+
+
+# DummyComm names the module "module"
+STATE = Path("storage") / "modules" / "module" / "imagewatcher.yaml"
+
+
+def state_of(tmp_path: Path) -> dict:
+    return yaml.safe_load((tmp_path / STATE).read_text())
+
+
+def write_state(tmp_path: Path, content: str) -> None:
+    path = tmp_path / STATE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content)
+
+
+async def run_keep(watcher: ImageWatcher, seconds: float = 0.3, during=None) -> None:
+    await watcher.open()
+    try:
+        await asyncio.sleep(seconds)
+        if during is not None:
+            await during()
+            await asyncio.sleep(seconds)
+    finally:
+        await watcher.close()
+
+
+@pytest.mark.asyncio
+async def test_keep_first_start_skips_existing_files(tmp_path: Path) -> None:
+    write_file(tmp_path / "watch" / "old.fits", time.time() - 3600)
+    before = time.time()
+
+    await run_keep(make_keep_watcher(tmp_path))
+
+    assert not (tmp_path / "dest" / "old.fits").exists()
+    assert (tmp_path / "watch" / "old.fits").exists()
+    state = state_of(tmp_path)
+    assert state["mtime"] >= before and state["path"] == ""
+
+
+@pytest.mark.asyncio
+async def test_keep_copies_keeps_and_remembers(tmp_path: Path) -> None:
+    write_state(tmp_path, "mtime: 1000.0\npath: ''\n")
+    write_file(tmp_path / "watch" / "2026" / "a.fits", 2000.0)
+    write_file(tmp_path / "watch" / "2026" / "b.fits", 3000.0)
+
+    await run_keep(make_keep_watcher(tmp_path))
+
+    assert (tmp_path / "dest" / "a.fits").read_bytes() == b"data"
+    assert (tmp_path / "dest" / "b.fits").read_bytes() == b"data"
+    # kept, and so is their directory
+    assert (tmp_path / "watch" / "2026" / "a.fits").exists()
+    assert (tmp_path / "watch" / "2026" / "b.fits").exists()
+    assert state_of(tmp_path) == {"mtime": 3000.0, "path": "2026/b.fits"}
+
+
+@pytest.mark.asyncio
+async def test_keep_restart_only_processes_newer_files(tmp_path: Path) -> None:
+    write_state(tmp_path, "mtime: 1000.0\npath: ''\n")
+    write_file(tmp_path / "watch" / "a.fits", 2000.0)
+    await run_keep(make_keep_watcher(tmp_path))
+    (tmp_path / "dest" / "a.fits").unlink()
+
+    # restart with one new file
+    write_file(tmp_path / "watch" / "b.fits", 3000.0)
+    await run_keep(make_keep_watcher(tmp_path))
+
+    assert not (tmp_path / "dest" / "a.fits").exists()
+    assert (tmp_path / "dest" / "b.fits").exists()
+    assert state_of(tmp_path) == {"mtime": 3000.0, "path": "b.fits"}
+
+
+@pytest.mark.asyncio
+async def test_keep_same_mtime_ordered_by_path(tmp_path: Path) -> None:
+    write_state(tmp_path, "mtime: 2000.0\npath: b.fits\n")
+    write_file(tmp_path / "watch" / "a.fits", 2000.0)
+    write_file(tmp_path / "watch" / "c.fits", 2000.0)
+
+    await run_keep(make_keep_watcher(tmp_path))
+
+    assert not (tmp_path / "dest" / "a.fits").exists()
+    assert (tmp_path / "dest" / "c.fits").exists()
+
+
+@pytest.mark.asyncio
+async def test_keep_file_appearing_while_running_is_processed_despite_old_mtime(tmp_path: Path) -> None:
+    write_state(tmp_path, "mtime: 5000.0\npath: ''\n")
+    watcher = make_keep_watcher(tmp_path)
+
+    async def copy_with_preserved_mtime() -> None:
+        write_file(tmp_path / "watch" / "late.fits", 1000.0)
+        await watcher.add_file("/watch/late.fits")
+
+    await run_keep(watcher, during=copy_with_preserved_mtime)
+
+    assert (tmp_path / "dest" / "late.fits").exists()
+    # the mark never moves backwards
+    assert state_of(tmp_path) == {"mtime": 5000.0, "path": ""}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("content", ["not: [valid", "mtime: soon\npath: x\n", "- 1\n- 2\n"])
+async def test_keep_unusable_state_counts_as_first_start(tmp_path: Path, content: str, caplog) -> None:
+    write_state(tmp_path, content)
+    write_file(tmp_path / "watch" / "old.fits", time.time() - 3600)
+
+    with caplog.at_level(logging.WARNING):
+        await run_keep(make_keep_watcher(tmp_path))
+
+    assert not (tmp_path / "dest" / "old.fits").exists()
+    assert "Can't read state file" in caplog.text
+    assert state_of(tmp_path)["path"] == ""
+
+
+@pytest.mark.asyncio
+async def test_keep_state_write_failure_does_not_retry_file(tmp_path: Path, caplog) -> None:
+    write_state(tmp_path, "mtime: 1000.0\npath: ''\n")
+    write_file(tmp_path / "watch" / "a.fits", 2000.0)
+    watcher = make_keep_watcher(tmp_path)
+    watcher.vfs.write_yaml = AsyncMock(side_effect=OSError("disk full"))  # type: ignore[method-assign]
+
+    with caplog.at_level(logging.WARNING):
+        await run_keep(watcher)
+
+    assert (tmp_path / "dest" / "a.fits").exists()
+    assert watcher._retry == {}
+    assert "Could not write state file" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_keep_needs_local_watchpath() -> None:
+    watcher = ImageWatcher(
+        watchpath="/watch/", destinations=["/dest/"], keep=True, comm=DummyComm(), vfs=MagicMock(spec=VirtualFileSystem)
+    )
+    watcher._vfs.local_path = AsyncMock(side_effect=ValueError("Given path /watch/ is not a local path."))
+    watcher._comm.register_event = AsyncMock()  # type: ignore[union-attr]
+
+    with pytest.raises(ValueError, match="not a local path"):
+        await watcher.open()
+
+
+def test_keep_state_file_path() -> None:
+    watcher = make_watcher()
+    assert watcher._state_file == "/pyobs/modules/module/imagewatcher.yaml"
+    watcher._device_name = None
+    assert watcher._state_file == "/pyobs/modules/imagewatcher/imagewatcher.yaml"

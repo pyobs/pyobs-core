@@ -136,11 +136,12 @@ Recommendation: **option A**, `time=` as a reserved kwarg that only `InfluxPubli
 
 ### 1. `pyobs.utils.publisher` importable without pandas
 
-- [ ] `csv.py`: move `import pandas as pd` under `TYPE_CHECKING` and into `__call__`/`data()` as local imports
+- [x] `csv.py`: move `import pandas as pd` under `TYPE_CHECKING` and into `__call__`/`data()` as local imports
   (pattern from `vfs.py:13-14,231`). Keep `from __future__ import annotations` so the `pd.DataFrame` return hint
   still works.
-- [ ] Test `tests/utils/publisher/test_imports.py`: in a subprocess, set `sys.modules["pandas"] = None` and
-  `sys.modules["influxdb_client"] = None`, then import `pyobs.utils.publisher` and every exported class. This is
+- [x] Test `tests/utils/publisher/test_csv.py` (not `test_imports.py`; it also has a first `CsvPublisher`
+  behaviour test, there was none): in a subprocess, set `sys.modules["pandas"] = None`, then import
+  `pyobs.utils.publisher` and every exported class. Step 3 adds `influxdb_client` to the blocked modules. This is
   the only check of "works with base deps", because CI installs all extras **[v]**.
 - Done when: the test passes and `CsvPublisher` behaves as before (existing acquisition/flatfield tests).
 - Risk: low.

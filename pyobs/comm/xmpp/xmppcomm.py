@@ -1052,6 +1052,17 @@ class XmppComm(Comm):
                 except (slixmpp.exceptions.IqError, slixmpp.exceptions.IqTimeout):
                     pass  # already gone server-side
 
+        # stop advertising events we neither subscribe to nor send anymore (see _register_events);
+        # an event that is still sent keeps its feature, so only the subscriber side goes (#1153)
+        removed = False
+        for ev in events:
+            if ev.local or ev in self._events_sent or ev in self._events_subscribed:
+                continue
+            self.client.plugin["xep_0030"].del_feature(feature=f"urn:pyobs:event:{ev.__name__}:{ev.version}")
+            removed = True
+        if removed:
+            await self._safe_send(self.client.plugin["xep_0115"].update_caps)
+
     @staticmethod
     def _event_node(module: str, event_class: type[Event]) -> str:
         return f"pyobs:event:{module}:{event_class.__name__}:{event_class.version}"

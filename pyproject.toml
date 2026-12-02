@@ -57,6 +57,9 @@ full = [
     "firebase-admin>=7.1.0",
     "filelock>=3.28.0",
 ]
+influx = [
+    "influxdb-client>=1.49.0",
+]
 gui = [
     "pyside6>=6.11.0",
     "qfitswidget>=0.13.1",

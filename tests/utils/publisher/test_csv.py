@@ -10,11 +10,13 @@ from pyobs.vfs import VirtualFileSystem
 
 
 def test_package_imports_without_pandas() -> None:
-    # pandas is only in the "full" extra; modules like cloudcover install core without it. CI installs all extras,
-    # so block pandas in a fresh interpreter to check that importing the publishers doesn't need it.
+    # pandas and influxdb-client are only in extras; modules like cloudcover install core without them. CI installs
+    # all extras, so block both in a fresh interpreter to check that importing the publishers doesn't need them.
     code = (
-        "import sys; sys.modules['pandas'] = None\n"
-        "from pyobs.utils.publisher import Publisher, CsvPublisher, LogPublisher, MultiPublisher\n"
+        "import sys; sys.modules['pandas'] = None; sys.modules['influxdb_client'] = None\n"
+        "from pyobs.utils.publisher import (\n"
+        "    Publisher, BufferedPublisher, CsvPublisher, InfluxPublisher, LogPublisher, MultiPublisher\n"
+        ")\n"
     )
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr

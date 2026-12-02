@@ -18,7 +18,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-import psutil
+try:
+    import psutil
+except ModuleNotFoundError as e:
+    from pyobs.utils.extras import exit_if_missing_extra
+
+    exit_if_missing_extra(e, "pyobsd")
+    raise
 import yaml
 
 from ._cli import PYOBSD_MODES, config_file_candidates

@@ -22,7 +22,7 @@ import pytest
 
 from pyobs import interfaces
 from pyobs.comm.xmpp.serializer import StructFields, _event_schema_to_xml, _interface_schema_to_xml, _wire_type
-from pyobs.events import registered_events
+from pyobs.events import GoodWeatherEvent, TaskStartedEvent, registered_events
 from pyobs.interfaces.interface import Interface
 from pyobs.interfaces.IPointingOrbitalElements import IPointingOrbitalElements
 from pyobs.utils.enums import Unit
@@ -280,3 +280,19 @@ def test_unresolved_schema_annotations_are_logged_without_raising(caplog: pytest
         ("BrokenStruct", "MissingStructHint"),
     ):
         assert any(source in entry.message and missing in entry.message for entry in caplog.records)
+
+
+def test_event_schema_includes_eta_fields() -> None:
+    """GoodWeatherEvent/TaskStartedEvent used to publish empty schemas (Time only imported under TYPE_CHECKING)."""
+    expected = {
+        GoodWeatherEvent: {"eta": "optional<datetime>"},
+        TaskStartedEvent: {
+            "name": "string",
+            "id": "any",
+            "eta": "optional<datetime>",
+            "obsnum": "optional<string>",
+        },
+    }
+    for event_cls, fields in expected.items():
+        root = _event_schema_to_xml(event_cls)
+        assert {f.get("name"): f.get("type") for f in root.findall("field")} == fields

@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from unittest.mock import AsyncMock, MagicMock
+import logging
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -63,17 +64,80 @@ async def test_weather_check_passes_configured_max_age_to_wait_for_state() -> No
     fake_proxy.wait_for_state.assert_called_once_with(IWeather, timeout=5.0, max_age=30.0)
 
 
-@pytest.mark.asyncio
-async def test_weather_check_treats_none_from_wait_for_state_as_bad_weather() -> None:
-    """None from wait_for_state() -- whether "never published" or "published but stale past
-    max_age" -- must be treated as bad weather (fail-safe), same as before this plan."""
-    roof = DummyRoof(weather="weatherstation", weather_max_age=30.0)
+async def _run_weather_checks(roof: DummyRoof, states: list[WeatherState | None]) -> None:
+    """Runs the check loop for len(states) iterations, wait_for_state() returning one entry each, with the 10 s
+    sleep between iterations skipped."""
+    real_sleep = asyncio.sleep
+    results = iter(states)
+
+    async def wait_for_state(*args: object, **kwargs: object) -> WeatherState | None:
+        try:
+            return next(results)
+        except StopIteration:
+            raise asyncio.CancelledError()
+
     fake_proxy = AsyncMock()
-    fake_proxy.wait_for_state = AsyncMock(return_value=None)
+    fake_proxy.wait_for_state = wait_for_state
+    roof.proxy = MagicMock(return_value=_FakeProxyContext(fake_proxy))  # type: ignore[method-assign]
 
-    await _run_one_weather_check_iteration(roof, fake_proxy)
+    async def fast_sleep(delay: float) -> None:
+        await real_sleep(0)
 
-    assert roof.is_weather_good() is False
+    check = getattr(roof, "_WeatherAwareMixin__weather_check")
+    with patch("pyobs.mixins.weatheraware.asyncio.sleep", fast_sleep):
+        with contextlib.suppress(asyncio.CancelledError):
+            await check()
+    await real_sleep(0.01)  # let the fire-and-forget park tasks run
+
+
+@pytest.mark.asyncio
+async def test_weather_check_gives_grace_to_missing_or_stale_state() -> None:
+    """None from wait_for_state() ("never published" or "published but stale past max_age") must not park on
+    the first or second miss, e.g. right after a module start with an empty state cache (pyobs-core#1005)."""
+    roof = DummyRoof(weather="weatherstation", weather_max_age=30.0)
+    roof.park = AsyncMock()  # type: ignore[method-assign]
+
+    await _run_weather_checks(roof, [None, None])
+
+    assert roof.is_weather_good() is False  # no good state known yet
+    roof.park.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_weather_check_parks_after_three_missing_states_and_logs_reason(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    roof = DummyRoof(weather="weatherstation", weather_max_age=30.0)
+    roof.park = AsyncMock()  # type: ignore[method-assign]
+
+    with caplog.at_level(logging.INFO, logger="pyobs.mixins.weatheraware"):
+        await _run_weather_checks(roof, [None, None, None])
+
+    roof.park.assert_called_once()
+    assert any("weather state unavailable or older than 30 s, 3 checks in a row" in r.message for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_weather_check_good_state_resets_the_failure_count() -> None:
+    roof = DummyRoof(weather="weatherstation")
+    roof.park = AsyncMock()  # type: ignore[method-assign]
+
+    await _run_weather_checks(roof, [None, None, WeatherState(good=True), None, None])
+
+    assert roof.is_weather_good() is True
+    roof.park.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_weather_check_parks_at_once_on_bad_state_and_logs_reason(caplog: pytest.LogCaptureFixture) -> None:
+    roof = DummyRoof(weather="weatherstation")
+    roof.park = AsyncMock()  # type: ignore[method-assign]
+
+    with caplog.at_level(logging.INFO, logger="pyobs.mixins.weatheraware"):
+        await _run_weather_checks(roof, [WeatherState(good=False)])
+
+    roof.park.assert_called_once()
+    assert any("Shutting down: weather is bad." in r.message for r in caplog.records)
 
 
 @pytest.mark.asyncio

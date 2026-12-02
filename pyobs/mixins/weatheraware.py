@@ -26,6 +26,7 @@ class WeatherAwareMixin:
         self.__weatheraware_is_error_state = False
         self.__weatheraware_lock = asyncio.Lock()
         self.__weather_check_failures = 0
+        self.__bad_weather_reason = "weather is bad"
         this = self
         if isinstance(self, Module):
             if weather is not None:
@@ -56,10 +57,15 @@ class WeatherAwareMixin:
             raise ValueError("Wrong event type.")
 
         # park
-        asyncio.create_task(self.__set_bad_weather())
+        asyncio.create_task(self.__set_bad_weather("received a bad weather event"))
         return True
 
-    async def __set_bad_weather(self) -> None:
+    async def __set_bad_weather(self, reason: str = "weather is bad") -> None:
+        """Park the device, if it isn't parked already.
+
+        Args:
+            reason: Why, for the log.
+        """
         # locked?
         if self.__weatheraware_lock.locked():
             return
@@ -84,7 +90,7 @@ class WeatherAwareMixin:
                     if not self.__weatheraware_is_error_state:
                         log.error("Telescope is in error mode, cannot park.")
                 else:
-                    log.info("Weather is bad, shutting down.")
+                    log.info("Shutting down: %s.", reason)
                     await msi.park()
 
             # save error state
@@ -128,21 +134,22 @@ class WeatherAwareMixin:
                             weather_state = await proxy.wait_for_state(
                                 IWeather, timeout=5.0, max_age=this.__weather_max_age
                             )
-                            this.__is_weather_good = weather_state.good if weather_state is not None else False
-                        this.__weather_check_failures = 0
+                        if weather_state is None:
+                            # nothing arrived within the timeout, or the cached state is older than max_age
+                            this.__count_failed_check(
+                                f"weather state unavailable or older than {this.__weather_max_age:.0f} s"
+                            )
+                        else:
+                            this.__weather_check_failures = 0
+                            this.__is_weather_good = weather_state.good
+                            this.__bad_weather_reason = "weather is bad"
 
-                    except Exception:
-                        # could not reach the weather module. This can be a real outage, but
-                        # right after startup it's usually just that presence/roster hasn't
-                        # settled yet, so don't jump to "bad weather" (and park) on the very
-                        # first hiccup -- only once it persists across a few checks.
-                        this.__weather_check_failures += 1
-                        if this.__weather_check_failures >= 3:
-                            this.__is_weather_good = False
+                    except Exception as e:
+                        this.__count_failed_check(f"weather module not reachable ({type(e).__name__}: {e})")
 
                 # if not good, park now
                 if this.__is_weather_good is False:
-                    asyncio.create_task(this.__set_bad_weather())
+                    asyncio.create_task(this.__set_bad_weather(this.__bad_weather_reason))
 
                 # sleep a little
                 await asyncio.sleep(10)
@@ -150,6 +157,21 @@ class WeatherAwareMixin:
         else:
             # not a module
             raise ValueError("This is not a module.")
+
+    def __count_failed_check(self, reason: str) -> None:
+        """A check gave no usable weather state (module not reachable, or state missing or stale).
+
+        This can be a real outage, but right after startup (or after any gap in the state) it is usually
+        just that presence/roster or the first publish hasn't arrived yet. So don't jump to bad weather
+        (and park) on the first miss, only once it persists across a few checks.
+
+        Args:
+            reason: What was missing, logged when it leads to parking.
+        """
+        self.__weather_check_failures += 1
+        if self.__weather_check_failures >= 3:
+            self.__is_weather_good = False
+            self.__bad_weather_reason = f"{reason}, {self.__weather_check_failures} checks in a row"
 
     def is_weather_good(self) -> bool:
         if self.__weather is None:

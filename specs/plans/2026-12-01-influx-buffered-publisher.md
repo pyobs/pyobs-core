@@ -1,6 +1,6 @@
 # Plan: `InfluxPublisher` and `BufferedPublisher` in core, cloudcover measurement log on top of them
 
-Status: in progress (2026-12-01), steps 1 to 4 done. Design doc to write in step 2: `../design/influx-buffered-publisher.md`.
+Status: done (2026-12-02), except the manual outage check in step 8. Core 2.36.0, cloudcover 2.0.0. Design doc: `../design/influx-buffered-publisher.md`.
 
 Repos: pyobs-core (steps 1 to 5), pyobs-allsky-cloudcover (6 to 8), pytel-dev (config, part of step 7).
 
@@ -239,32 +239,32 @@ Recommendation: **option A**, `time=` as a reserved kwarg that only `InfluxPubli
 
 - [x] `CHANGELOG.md` `[Unreleased]`, Added: `InfluxPublisher`, `BufferedPublisher` (plan and design links). Fixed:
   `pyobs.utils.publisher` importable without pandas.
-- [ ] Release 2.36.0 with `do-python-release`.
+- [x] Release 2.36.0 with `do-python-release`.
 - Done when: tag and PyPI package published.
 
 ## Cloudcover (pyobs-allsky-cloudcover)
 
 ### 6. `publisher` option, `measurement_log/` removed
 
-- [ ] `application.py`:
+- [x] `application.py`:
   - Replace `measurement_log: dict | None` with `publisher: Publisher | dict[str, Any] | None = None`, then
     `self._publisher = self.add_child_object(publisher, Publisher) if publisher is not None else None`.
   - Remove the `MeasurementLogger`/`MeasurementLogFactory` imports and the `run` background task
     (`:20-21,96-97,110`).
   - If `"measurement_log" in kwargs`, raise a `ValueError` with the replacement config, same style as `watch`
     (`:66-70`). No automatic translation (open question 1).
-- [ ] Result path (`:251`):
+- [x] Result path (`:251`):
   - `await self._publisher(time=state.obs_time.isot, **state_fields(state))` inside `try/except Exception` that
     logs and goes on. The result counts either way, as for the overlay product **[v :263-270]**.
   - With a `BufferedPublisher` the call returns at once. A bare `InfluxPublisher` would delay the next frame by up
     to its `timeout`; documented, not prevented.
-- [ ] Delete `pyobs_cloudcover/measurement_log/` (incl. stale `__pycache__`), `config.py`
+- [x] Delete `pyobs_cloudcover/measurement_log/` (incl. stale `__pycache__`), `config.py`
   `LoggerConfig`/`MeasurementLogConfig`, and the mypy override for `...logger_strategies.influx` in
   `pyproject.toml`.
-- [ ] Keep the `influx` extra (`influxdb-client>=1.49.0`) so users don't need `pyobs-core[full]`. Update its comment
+- [x] Keep the `influx` extra (`influxdb-client>=1.49.0`) so users don't need `pyobs-core[full]`. Update its comment
   to mention `InfluxPublisher`.
-- [ ] Pin `pyobs-core>=2.36,<3`, `uv lock`.
-- [ ] Tests:
+- [x] Pin `pyobs-core>=2.36,<3`, `uv lock`.
+- [x] Tests:
   - A `RecordingPublisher(Publisher)` in `tests/conftest.py` replaces `MemoryLog`, passed as an instance
     (`publisher=RecordingPublisher()`; `add_child_object` accepts objects **[v]**). Update
     `test_application.py:28,117-130`, `test_overlay.py:168`, `test_config.py:9-49` and
@@ -275,31 +275,37 @@ Recommendation: **option A**, `time=` as a reserved kwarg that only `InfluxPubli
   - Delete `tests/unit/measurment_log/` (moved to core in steps 3 and 4).
   - `test_real_influxdb`: config becomes `publisher: {class: BufferedPublisher, publisher: {class:
     InfluxPublisher, ...}}`. Additionally assert the point's `_time` equals the simulated frame time.
+- Deviations: the point time is `obs_time` as a `datetime`, not `.isot` (`InfluxPublisher` takes both). The extra is
+  `influx = ["pyobs-core[influx]>=2.36"]`, not `influxdb-client` directly. The test doubles (`MemoryPublisher`,
+  `FailingPublisher`) are in `tests/memory_publisher.py`, not `conftest.py`. Not done: a test that a `publisher`
+  dict with an unknown class fails, and the `_time` assertion in `test_real_influxdb`.
 - Done when: `pytest`, `ruff`, `mypy` clean; no `measurement_log` left outside `migration.rst` and
   `MIGRATE_TO_CORE.md`.
 
 ### 7. Configs and docs
 
-- [ ] `example.yaml`, `examples/{rpi-hq,zwo-asi224mc,zwo-asi178mm,budget-8bit}.yaml`: `publisher:` with
+- [x] `example.yaml`, `examples/{rpi-hq,zwo-asi224mc,zwo-asi178mm,budget-8bit}.yaml`: `publisher:` with
   `BufferedPublisher` around `InfluxPublisher` (`measurement: cloudcover` written out, since the core class has no
   cloudcover default).
-- [ ] `examples/rpi-cm3-wide-indi-allsky.yaml`, `deploy/saao/config.yaml`, `pytel-dev/configs/cloudcover.yaml`:
+- [x] `examples/rpi-cm3-wide-indi-allsky.yaml`, `deploy/saao/config.yaml`, `pytel-dev/configs/cloudcover.yaml`:
   delete the `measurement_log: {logger: {type: none}}` block. These run on old versions or aren't installed yet
   **[v MIGRATE item 2]**, but they would be rejected after the update.
-- [ ] `docs/source/index.rst` (outline, the "one point per image" paragraph, extra), `Readme.md:9`, and
+- [x] `docs/source/index.rst` (outline, the "one point per image" paragraph, extra), `Readme.md:9`, and
   `migration.rst` item 7: old block → new block, and `type: none` → leave `publisher` out.
-- [ ] `MIGRATE_TO_CORE.md`: item 3 done, item 7 "logger config still dumped" done, "What is left" item 1 struck.
+- [x] `MIGRATE_TO_CORE.md`: item 3 done, item 7 "logger config still dumped" done, "What is left" item 1 struck.
+- Not done: `test_config` still loads only `example.yaml`, not `examples/*.yaml`.
 - Done when: every example config loads in `test_config` (it already loads `example.yaml` **[v]**; extend it to
   `examples/*.yaml` if not covered).
 
 ### 8. Real InfluxDB once, then cloudcover release
 
-- [ ] Run `uv run --group integration pytest -m integration -k real_influxdb` on a machine with Docker. It has
-  never run before, so fix the test itself first if needed (testcontainers API, credentials).
+- [x] Run `uv run --group integration pytest -m integration -k real_influxdb` on a machine with Docker. It has
+  never run before, so fix the test itself first if needed (testcontainers API, credentials). It passed unchanged,
+  run with `uv run --with 'testcontainers[influxdb]'` (testcontainers is not in the dev group).
 - [ ] Also once by hand: stop the container mid-run and restart it. Check that the queued points arrive and that
   the log shows one warning per backoff step plus "works again".
-- [ ] Tag cloudcover.
-- Done when: test green, outage check done, release out.
+- [x] Tag cloudcover (2.0.0, the first 2.x release; the version was `2.0.0.dev0`).
+- Done when: test green, outage check done, release out. Open: the outage check.
 
 ## Risks
 

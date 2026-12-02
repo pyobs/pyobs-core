@@ -49,6 +49,10 @@ def _event_role(ev_cls: type[Event], events_sent: set[type[Event]], events_subsc
     return " ".join(roles)
 
 
+# failed attempts of _reconnect() (an exception in _connect(), not a network failure) before the module quits
+_RECONNECT_ATTEMPTS = 5
+
+
 def _retry_delay(attempt: int, cap: float = 30.0, base: float = 1.0) -> float:
     """Capped exponential backoff with full jitter.
 
@@ -367,11 +371,7 @@ class XmppComm(Comm):
             server, port = self._domain, 5222
 
         # add features
-        if self._module is not None:
-            for i in self._module.interfaces:
-                self._xmpp.plugin["xep_0030"].add_feature(f"urn:pyobs:interface:{i.__name__}:{i.version}")
-                if i.has_own_state():
-                    self._xmpp.plugin["xep_0030"].add_feature(f"urn:pyobs:state:{i.__name__}:{i.version}")
+        self._add_own_features()
 
         # register custom disco#info handler to inject <capability> elements
         if self._module is not None:
@@ -412,6 +412,34 @@ class XmppComm(Comm):
         await asyncio.sleep(1)
         self._connected = True
 
+        # the new client has no caps verstring yet (after a reconnect) and the event/capability
+        # features were just re-added above (see _add_own_features), so recompute and announce it
+        await self._safe_send(self._xmpp.plugin["xep_0115"].update_caps)
+
+    def _add_own_features(self) -> None:
+        """Advertise this module's own disco features on the current client.
+
+        Every reconnect creates a new XmppClient with an empty xep_0030, so everything that was
+        advertised via add_feature() on the old one has to be added again: interfaces and states
+        (known from the module), plus the event and capability features that are otherwise only
+        added once by _register_events() and _set_capabilities() (#1115).
+        """
+        disco = self._xmpp.plugin["xep_0030"]  # type: ignore[union-attr]
+        if self._module is not None:
+            for i in self._module.interfaces:
+                disco.add_feature(f"urn:pyobs:interface:{i.__name__}:{i.version}")
+                if i.has_own_state():
+                    disco.add_feature(f"urn:pyobs:state:{i.__name__}:{i.version}")
+
+        # local events are never advertised via XMPP (see Comm.register_event)
+        for ev in self._events_sent | self._events_subscribed:
+            if not ev.local:
+                disco.add_feature(f"urn:pyobs:event:{ev.__name__}:{ev.version}")
+
+        # capabilities are set once in open() and have to survive a reconnect
+        for interface in self._capabilities:
+            disco.add_feature(f"urn:pyobs:capabilities:{interface.__name__}:{interface.version}")
+
     async def close(self) -> None:
         """Close connection."""
 
@@ -423,9 +451,26 @@ class XmppComm(Comm):
             await self._xmpp.disconnect()
 
     async def _reconnect(self) -> None:
-        """Sleep a little and reconnect"""
-        await asyncio.sleep(2)
-        await self._connect()
+        """Sleep a little and reconnect.
+
+        A failing network is retried by slixmpp itself inside _connect(). This covers exceptions
+        raised by our own code while setting up the new client: they are logged and retried a few
+        times, then the module quits so that whatever started it (e.g. pyobsd) can restart it
+        instead of leaving it running without a connection (#1154).
+        """
+        for attempt in range(1, _RECONNECT_ATTEMPTS + 1):
+            await asyncio.sleep(2 if attempt == 1 else _retry_delay(attempt))
+            if self._closing.is_set():
+                return
+            try:
+                await self._connect()
+                return
+            except Exception:
+                log.exception("Reconnect attempt %d/%d failed.", attempt, _RECONNECT_ATTEMPTS)
+
+        log.error("Could not reconnect after %d attempts, giving up.", _RECONNECT_ATTEMPTS)
+        if self._module is not None:
+            self._module.quit()
 
     def _disconnected(self, event: Any, client: XmppClient) -> None:
         """Reset connection after disconnect."""
@@ -434,7 +479,8 @@ class XmppComm(Comm):
         if client is not self._xmpp:
             # stale event from a client that's already been replaced/aborted
             return
-        self._capabilities = {}  # clear capabilities on reconnect
+        # note: self._capabilities holds our *own* capabilities, set once in open(); keep them,
+        # they are re-advertised on the new client in _connect() (#1115)
 
         # disconnect all clients
         for jid in list(self._online_clients):
@@ -1026,6 +1072,17 @@ class XmppComm(Comm):
                     await self._safe_send(self.client.plugin["xep_0060"].unsubscribe, self._pubsub_service, node)
                 except (slixmpp.exceptions.IqError, slixmpp.exceptions.IqTimeout):
                     pass  # already gone server-side
+
+        # stop advertising events we neither subscribe to nor send anymore (see _register_events);
+        # an event that is still sent keeps its feature, so only the subscriber side goes (#1153)
+        removed = False
+        for ev in events:
+            if ev.local or ev in self._events_sent or ev in self._events_subscribed:
+                continue
+            self.client.plugin["xep_0030"].del_feature(feature=f"urn:pyobs:event:{ev.__name__}:{ev.version}")
+            removed = True
+        if removed:
+            await self._safe_send(self.client.plugin["xep_0115"].update_caps)
 
     @staticmethod
     def _event_node(module: str, event_class: type[Event]) -> str:

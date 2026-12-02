@@ -91,7 +91,14 @@ class PyobsCLI(CLI):
         return Application(**kwargs)
 
     def run(self) -> None:
+        from pyobs.utils.extras import import_or_exit
         from pyobs.utils.time import Time
+
+        # packages from the full extra for these options: check now, a daemonized process has no stderr
+        if self._config["pid_file"] is not None:
+            import_or_exit("daemon", "--pid-file")
+        if self._config["syslog"]:
+            import_or_exit("logging_journald", "--syslog")
 
         # on a host whose modules run under systemd, a module started with a PID file would run next to its unit
         if self._config["pid_file"] is not None:

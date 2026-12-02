@@ -13,11 +13,16 @@ Pure unit tests: no XMPP connection, no live ejabberd.
 from __future__ import annotations
 
 import dataclasses
+import inspect
 from abc import ABCMeta, abstractmethod
 from enum import StrEnum
-from typing import Annotated, Any
+from typing import Annotated, Any, get_type_hints
 
-from pyobs.comm.xmpp.serializer import StructFields, _interface_schema_to_xml, _wire_type
+import pytest
+
+from pyobs import interfaces
+from pyobs.comm.xmpp.serializer import StructFields, _event_schema_to_xml, _interface_schema_to_xml, _wire_type
+from pyobs.events import GoodWeatherEvent, TaskStartedEvent, registered_events
 from pyobs.interfaces.interface import Interface
 from pyobs.interfaces.IPointingOrbitalElements import IPointingOrbitalElements
 from pyobs.utils.enums import Unit
@@ -220,3 +225,74 @@ def test_orbital_elements_real_interface_schema() -> None:
         "mean_anomaly": ("optional<float64>", None),
         "perihelion_time": ("optional<datetime>", None),
     }
+
+
+def test_published_schema_annotations_resolve() -> None:
+    for event in registered_events().values():
+        if event.__module__.startswith("pyobs.events"):
+            get_type_hints(event.__init__, include_extras=True)
+
+    for name in interfaces.__all__:
+        interface = getattr(interfaces, name)
+        if not isinstance(interface, type) or not issubclass(interface, Interface):
+            continue
+        for _, method in inspect.getmembers(interface, inspect.isfunction):
+            if getattr(method, "__isabstractmethod__", False):
+                get_type_hints(method, include_extras=True)
+        if interface.state is not None:
+            get_type_hints(interface.state, include_extras=True)
+
+
+def test_unresolved_schema_annotations_are_logged_without_raising(caplog: pytest.LogCaptureFixture) -> None:
+    @dataclasses.dataclass
+    class BrokenStruct:
+        label: str
+
+    class BrokenEvent:
+        version = 1
+
+        def __init__(self, message: str) -> None:
+            pass
+
+    class BrokenInterface(metaclass=ABCMeta):
+        version = 1
+        state = BrokenStruct
+
+        @abstractmethod
+        def broken_command(self, label: str) -> None: ...
+
+    BrokenStruct.__annotations__["label"] = "MissingStructHint"
+    BrokenEvent.__init__.__annotations__["message"] = "MissingEventHint"
+    BrokenInterface.broken_command.__annotations__["label"] = "MissingMethodHint"
+
+    assert len(_event_schema_to_xml(BrokenEvent)) == 0
+    schema = _interface_schema_to_xml(BrokenInterface)
+    assert schema.find("command") is None
+    assert schema.find("state/field[@name='label']") is not None
+    structs: dict[str, StructFields] = {}
+    _wire_type(BrokenStruct, {}, structs)
+    assert structs["BrokenStruct"][0][0] == "label"
+
+    for source, missing in (
+        ("BrokenEvent", "MissingEventHint"),
+        ("BrokenInterface.broken_command", "MissingMethodHint"),
+        ("BrokenInterface", "MissingStructHint"),
+        ("BrokenStruct", "MissingStructHint"),
+    ):
+        assert any(source in entry.message and missing in entry.message for entry in caplog.records)
+
+
+def test_event_schema_includes_eta_fields() -> None:
+    """GoodWeatherEvent/TaskStartedEvent used to publish empty schemas (Time only imported under TYPE_CHECKING)."""
+    expected = {
+        GoodWeatherEvent: {"eta": "optional<datetime>"},
+        TaskStartedEvent: {
+            "name": "string",
+            "id": "any",
+            "eta": "optional<datetime>",
+            "obsnum": "optional<string>",
+        },
+    }
+    for event_cls, fields in expected.items():
+        root = _event_schema_to_xml(event_cls)
+        assert {f.get("name"): f.get("type") for f in root.findall("field")} == fields

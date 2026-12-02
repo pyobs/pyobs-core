@@ -17,6 +17,7 @@ from pyobs.modules import Module, MultiModule
 from pyobs.object import get_class_from_string, get_object
 from pyobs.utils import shutdown
 from pyobs.utils.config import pre_process_yaml
+from pyobs.utils.extras import missing_extra_message
 from pyobs.utils.logging.context import ModuleNameFilter
 from pyobs.utils.versions import loaded_pyobs_packages
 
@@ -32,6 +33,13 @@ log = logging.getLogger(__name__)
 # Observer.altaz) does a synchronous network fetch inline wherever it's called from, which can
 # stall an asyncio event loop for as long as that fetch takes if invoked from a module's main
 # thread (see pyobs.modules.telescope.basetelescope._update_celestial_headers).
+def _log_missing_extra(exc: ModuleNotFoundError, what: str) -> None:
+    """Log a hint if a package from the full extra is missing (#1111); other errors stay as they are."""
+    message = missing_extra_message(exc, what)
+    if message is not None:
+        log.error(message)
+
+
 def _disable_iers_auto_download() -> None:
     from astropy.utils.iers import conf as iers_conf
 
@@ -291,7 +299,11 @@ class Application:
 
             # get module class
             class_name = cfg["class"]
-            klass = get_class_from_string(class_name)
+            try:
+                klass = get_class_from_string(class_name)
+            except ModuleNotFoundError as e:
+                _log_missing_extra(e, class_name)
+                raise
 
             # create event loop — if top-level class doesn't override new_event_loop,
             # check child modules for one that does (e.g. pyobs_gui.GUI in a MultiModule)
@@ -318,13 +330,15 @@ class Application:
             log.info("Creating module from class %s...", klass.__name__)
             try:
                 self._module = get_object(cfg, Module)
-            except Exception:
+            except Exception as e:
                 # The module-creation failure (bad kwargs, broken __init__ chain, ...) is
                 # otherwise only visible as an uncaught traceback on stderr -- which is
                 # /dev/null for daemonized modules (--pid-file, as started by pyobsd /
                 # pyobs-web-admin), so it silently vanishes from all logs. Record it through
                 # the configured handlers (file/journald) before propagating.
                 log.exception("Could not create module %s from config %s.", klass.__name__, config)
+                if isinstance(e, ModuleNotFoundError):
+                    _log_missing_extra(e, f"{klass.__module__}.{klass.__name__}")
                 raise
 
             # a config file whose stem doesn't match its own module's name silently splits

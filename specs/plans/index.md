@@ -425,5 +425,5 @@ Implementation plans, checklist-style. Newest at the bottom.
   `DirectoryWatcher`, SAAO migration. **steps 1 to 5 done, step 6 configs ready (install pending)** (design: `design/newbitmapevent.md`; Repos: pyobs-core, pyobs-allsky-cloudcover, pyobs-gui)
 - [2026-12-01-influx-buffered-publisher.md](2026-12-01-influx-buffered-publisher.md) — `InfluxPublisher` and
   `BufferedPublisher` in core (`time=` as point time), `pyobs.utils.publisher` importable without pandas,
-  cloudcover's `measurement_log` replaced by a `publisher` option. **steps 1 to 4 done** (Repos: pyobs-core,
+  cloudcover's `measurement_log` replaced by a `publisher` option. **done** (core 2.36.0, cloudcover 2.0.0; manual outage check open) (Repos: pyobs-core,
   pyobs-allsky-cloudcover, pytel-dev)

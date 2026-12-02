@@ -13,7 +13,13 @@ import sys
 import time
 from typing import Any
 
-import psutil
+try:
+    import psutil
+except ModuleNotFoundError as e:
+    from pyobs.utils.extras import exit_if_missing_extra
+
+    exit_if_missing_extra(e, "pyobsd")
+    raise
 
 from pyobs.utils.shutdown import read_stop_deadline, stop_file_for
 

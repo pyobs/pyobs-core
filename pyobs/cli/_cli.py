@@ -80,7 +80,14 @@ class CLI:
         self._config.update(**vars(args))
 
         # run it
-        self.run()
+        try:
+            self.run()
+        except ModuleNotFoundError as e:
+            # a package from the full extra is missing: say so instead of a bare traceback (#1111)
+            from pyobs.utils.extras import exit_if_missing_extra
+
+            exit_if_missing_extra(e, self._parser.prog)
+            raise
 
     def init_cli(self) -> None:
         """Overwrite this to set CLI parameters with argparse."""

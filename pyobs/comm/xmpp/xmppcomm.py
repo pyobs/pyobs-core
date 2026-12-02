@@ -367,11 +367,7 @@ class XmppComm(Comm):
             server, port = self._domain, 5222
 
         # add features
-        if self._module is not None:
-            for i in self._module.interfaces:
-                self._xmpp.plugin["xep_0030"].add_feature(f"urn:pyobs:interface:{i.__name__}:{i.version}")
-                if i.has_own_state():
-                    self._xmpp.plugin["xep_0030"].add_feature(f"urn:pyobs:state:{i.__name__}:{i.version}")
+        self._add_own_features()
 
         # register custom disco#info handler to inject <capability> elements
         if self._module is not None:
@@ -412,6 +408,34 @@ class XmppComm(Comm):
         await asyncio.sleep(1)
         self._connected = True
 
+        # the new client has no caps verstring yet (after a reconnect) and the event/capability
+        # features were just re-added above (see _add_own_features), so recompute and announce it
+        await self._safe_send(self._xmpp.plugin["xep_0115"].update_caps)
+
+    def _add_own_features(self) -> None:
+        """Advertise this module's own disco features on the current client.
+
+        Every reconnect creates a new XmppClient with an empty xep_0030, so everything that was
+        advertised via add_feature() on the old one has to be added again: interfaces and states
+        (known from the module), plus the event and capability features that are otherwise only
+        added once by _register_events() and _set_capabilities() (#1115).
+        """
+        disco = self._xmpp.plugin["xep_0030"]  # type: ignore[union-attr]
+        if self._module is not None:
+            for i in self._module.interfaces:
+                disco.add_feature(f"urn:pyobs:interface:{i.__name__}:{i.version}")
+                if i.has_own_state():
+                    disco.add_feature(f"urn:pyobs:state:{i.__name__}:{i.version}")
+
+        # local events are never advertised via XMPP (see Comm.register_event)
+        for ev in self._events_sent | self._events_subscribed:
+            if not ev.local:
+                disco.add_feature(f"urn:pyobs:event:{ev.__name__}:{ev.version}")
+
+        # capabilities are set once in open() and have to survive a reconnect
+        for interface in self._capabilities:
+            disco.add_feature(f"urn:pyobs:capabilities:{interface.__name__}:{interface.version}")
+
     async def close(self) -> None:
         """Close connection."""
 
@@ -434,7 +458,8 @@ class XmppComm(Comm):
         if client is not self._xmpp:
             # stale event from a client that's already been replaced/aborted
             return
-        self._capabilities = {}  # clear capabilities on reconnect
+        # note: self._capabilities holds our *own* capabilities, set once in open(); keep them,
+        # they are re-advertised on the new client in _connect() (#1115)
 
         # disconnect all clients
         for jid in list(self._online_clients):

@@ -49,6 +49,10 @@ def _event_role(ev_cls: type[Event], events_sent: set[type[Event]], events_subsc
     return " ".join(roles)
 
 
+# failed attempts of _reconnect() (an exception in _connect(), not a network failure) before the module quits
+_RECONNECT_ATTEMPTS = 5
+
+
 def _retry_delay(attempt: int, cap: float = 30.0, base: float = 1.0) -> float:
     """Capped exponential backoff with full jitter.
 
@@ -447,9 +451,26 @@ class XmppComm(Comm):
             await self._xmpp.disconnect()
 
     async def _reconnect(self) -> None:
-        """Sleep a little and reconnect"""
-        await asyncio.sleep(2)
-        await self._connect()
+        """Sleep a little and reconnect.
+
+        A failing network is retried by slixmpp itself inside _connect(). This covers exceptions
+        raised by our own code while setting up the new client: they are logged and retried a few
+        times, then the module quits so that whatever started it (e.g. pyobsd) can restart it
+        instead of leaving it running without a connection (#1154).
+        """
+        for attempt in range(1, _RECONNECT_ATTEMPTS + 1):
+            await asyncio.sleep(2 if attempt == 1 else _retry_delay(attempt))
+            if self._closing.is_set():
+                return
+            try:
+                await self._connect()
+                return
+            except Exception:
+                log.exception("Reconnect attempt %d/%d failed.", attempt, _RECONNECT_ATTEMPTS)
+
+        log.error("Could not reconnect after %d attempts, giving up.", _RECONNECT_ATTEMPTS)
+        if self._module is not None:
+            self._module.quit()
 
     def _disconnected(self, event: Any, client: XmppClient) -> None:
         """Reset connection after disconnect."""

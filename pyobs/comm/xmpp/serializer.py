@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import dataclasses
 import inspect
+import logging
 import types as _builtin_types
 from enum import StrEnum
 from typing import Annotated, Any, Union, get_args, get_origin, get_type_hints
@@ -38,6 +39,8 @@ from slixmpp.xmlstream import ET
 from ...interfaces.interface import Interface as _Interface
 from ...utils.enums import Unit
 from ...utils.time import Time as _Time
+
+log = logging.getLogger(__name__)
 
 # Namespace used for the <pyobs:value> wrapper in RPC
 PYOBS_NS = "urn:pyobs:rpc:1"
@@ -395,7 +398,8 @@ def _collect_struct_fields(
     """Walk a dataclass's fields, collecting (name, wire_type, unit) triples for the <types> block."""
     try:
         hints = get_type_hints(cls, include_extras=True)
-    except Exception:
+    except Exception as exc:
+        log.warning("Could not resolve schema fields for %s: %s", cls.__qualname__, exc)
         hints = {}
     fields: StructFields = []
     for f in dataclasses.fields(cls):
@@ -486,7 +490,8 @@ def _interface_schema_to_xml(interface: type) -> ET.Element:
             try:
                 hints = get_type_hints(member, include_extras=True)
                 sig = inspect.signature(member)
-            except Exception:
+            except Exception as exc:
+                log.warning("Could not build command schema for %s.%s: %s", base.__qualname__, name, exc)
                 continue
 
             cmd = ET.Element("command", attrib={"name": name})
@@ -510,7 +515,8 @@ def _interface_schema_to_xml(interface: type) -> ET.Element:
         state_elem = ET.Element("state", attrib={"node": state_node})
         try:
             state_hints = get_type_hints(interface.state, include_extras=True)
-        except Exception:
+        except Exception as exc:
+            log.warning("Could not resolve state schema for %s: %s", interface.__qualname__, exc)
             state_hints = {}
         for f in dataclasses.fields(interface.state):
             type_str, unit_str = _wire_type(state_hints.get(f.name, Any), enums, structs)
@@ -556,7 +562,8 @@ def _event_schema_to_xml(event_cls: type) -> ET.Element:
     try:
         hints = get_type_hints(event_cls.__init__, include_extras=True)
         sig = inspect.signature(event_cls.__init__)
-    except Exception:
+    except Exception as exc:
+        log.warning("Could not build event schema for %s: %s", event_cls.__qualname__, exc)
         return root
 
     for param_name, param in sig.parameters.items():

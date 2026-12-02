@@ -9,6 +9,8 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+## [2.36.0] - 2026-12-02
+
 ### Added
 
 - `InfluxPublisher`: writes one InfluxDB point per call, the `time` keyword as point time, all numbers as float.

@@ -9,6 +9,23 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+## [2.36.0] - 2026-12-02
+
+### Added
+
+- `InfluxPublisher`: writes one InfluxDB point per call, the `time` keyword as point time, all numbers as float.
+  A point InfluxDB rejects (HTTP 400/422) raises `ValueError`. New extra `influx` (`influxdb-client`, also in
+  `full`).
+- `BufferedPublisher`: wraps any publisher with a queue, so a call never blocks or raises. Retries with
+  exponential backoff, drops the oldest point when full, drops points the inner publisher rejects, flushes on
+  close. Design: `specs/design/influx-buffered-publisher.md`.
+
+### Fixed
+
+- `pyobs.utils.publisher` can be imported without pandas (only in the `full` extra): `CsvPublisher` imports it
+  when called. Before, any publisher import failed in an install without `full`. Step 1 of
+  `specs/plans/2026-12-01-influx-buffered-publisher.md`.
+
 ## [2.35.0] - 2026-12-01
 
 ### Added

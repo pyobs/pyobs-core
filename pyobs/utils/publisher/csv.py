@@ -1,9 +1,12 @@
-import logging
-from typing import Any
+from __future__ import annotations
 
-import pandas as pd
+import logging
+from typing import TYPE_CHECKING, Any
 
 from .publisher import Publisher
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 log = logging.getLogger(__name__)
 
@@ -27,6 +30,8 @@ class CsvPublisher(Publisher):
             **kwargs: Results to publish.
         """
 
+        import pandas as pd
+
         # load data
         csv = await self.data()
 
@@ -48,6 +53,8 @@ class CsvPublisher(Publisher):
         except FileNotFoundError:
             # file not found, so start new with row
             log.warning("No previous CSV file found, creating new one...")
+            import pandas as pd
+
             return pd.DataFrame()
 
 

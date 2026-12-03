@@ -156,6 +156,10 @@ class Application:
     # what the modules wanted to keep, if this process was restarted
     _restart_state: dict[str, Any] = {}
 
+    # whether a camera is still cold from before the restart, and whether to stop once it is open again
+    _cold_start = False
+    _stop_when_started = False
+
     def __init__(
         self,
         config: str | None = None,
@@ -208,7 +212,8 @@ class Application:
         self._stop_timeout = float(stop_timeout)
         self._stopping = False
         self._start_time = time.time()
-        self._restart_state = shutdown.take_restart_state()
+        self._restarted = shutdown.is_restarted()
+        self._restart_state, self._cold_start = shutdown.take_restart_state()
         # set once module.startup() has returned, see _signal_handler()
         self._started = False
         # set if a step of _main() raised, makes run() return 1
@@ -418,6 +423,8 @@ class Application:
         # signals
         for sig in (signal.SIGTERM, signal.SIGINT):
             self._loop.add_signal_handler(sig, self._signal_handler, sig)
+        if self._restarted:
+            shutdown.allow_stop()
 
         control_server = self._start_control_server()
 
@@ -489,10 +496,17 @@ class Application:
         """Start the shutdown, for a stop or a restart."""
         if self._stopping:
             return
-        self._stopping = True
 
         # end the process if the shutdown takes too long, also when nobody waits to send SIGKILL
         shutdown.start_watchdog(self._stop_timeout)
+
+        if self._cold_start and not self._started:
+            # only an open camera can warm up
+            log.info("A camera is still cold from before the restart, opening it first to warm it up.")
+            shutdown.extend_stop_timeout(shutdown.COLD_STOP_SECONDS)
+            self._stop_when_started = True
+            return
+        self._stopping = True
 
         if self._module is not None:
             self._module.quit()
@@ -508,9 +522,12 @@ class Application:
             self._main_task.cancel()
             self._loop.stop()
 
-    def request_restart(self) -> None:
+    def request_restart(self, warmup: bool = False) -> None:
         """Shut down and start again with the same command, in the same process. First checks in another process that
         this would work, which takes some seconds, so it must not be called in the event loop.
+
+        Args:
+            warmup: Whether cooled cameras warm up first, also those that can stay cold.
 
         Raises:
             ValueError: If that's not possible, e.g. because of an error in the config file. The module goes on then.
@@ -529,16 +546,23 @@ class Application:
             log.exception("Could not get the state to keep over the restart.")
             state = {}
         log.info("Shutting down for a restart.")
-        shutdown.mark_restarting(state)
+        shutdown.mark_restarting(state, warmup)
         # also started here, since a blocked event loop never gets to _begin_shutdown()
         shutdown.start_watchdog(self._stop_timeout)
         self._loop.call_soon_threadsafe(self._begin_shutdown)
 
     def _handle_pending_stop(self) -> None:
-        """Let a SIGTERM that just came in still turn the restart into a stop. From now on, it ends the process."""
-        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        """Let a SIGTERM that just came in still turn the restart into a stop, also without the event loop."""
+
+        def stop(*_: Any) -> None:
+            shutdown.mark_stopping()
+
+        signal.signal(signal.SIGTERM, stop)
         with contextlib.suppress(RuntimeError):
             self._loop.run_until_complete(asyncio.sleep(0))
+        # closing the loop would do this, and restore the default action
+        self._loop.remove_signal_handler(signal.SIGTERM)
+        signal.signal(signal.SIGTERM, stop)
 
     def _start_control_server(self) -> control.ControlServer | None:
         """Start answering on the control socket, if there should be one. The module also runs without it."""
@@ -591,7 +615,7 @@ class Application:
                 return {}
             case "restart":
                 log.info("Got restart command from user ID %s.", uid)
-                self.request_restart()
+                self.request_restart(bool(request.get("warmup", False)))
                 return {}
             case "log_level":
                 level, logger, minutes = request["level"], request.get("logger", ""), request.get("minutes", 30)
@@ -649,6 +673,8 @@ class Application:
             self._module.set_restart_state(self._restart_state)
             await self._module.startup()
             self._started = True
+            if self._stop_when_started:
+                self._begin_shutdown()
             log.info("Started successfully.")
 
             # under systemd (Type=notify), the start only counts as done once the module is open. No-op otherwise

@@ -23,6 +23,8 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 - `Module.request_restart()`: a module can restart its own process, e.g. if a driver can't recover otherwise. With
   `get_restart_state()` and `restore_restart_state()`, it can keep something over the restart. Step 3 of the same plan.
 - `Comm.connected`: whether there is a connection to the server.
+- Cooled cameras can stay cold during a restart and keep their setpoint, if the driver sets `_cooling_survives_restart`
+  (so far only `DummyCamera`). `pyobsd restart --warmup` warms them up first. Step 4 of the same plan.
 
 ### Changed
 

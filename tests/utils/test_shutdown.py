@@ -5,6 +5,7 @@ from __future__ import annotations
 import socket
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -92,6 +93,43 @@ def test_mark_stopping_keeps_later_deadline(tmp_path: Path) -> None:
 
     deadline = shutdown.read_stop_deadline(str(stop_file))
     assert deadline is not None and deadline > time.time() + 590
+
+
+def test_mark_stopping_in_two_threads(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """SIGTERM and the stop command, both sent by "pyobsd stop", are handled in two threads."""
+    shutdown.set_stop_file(str(tmp_path / "camera.pid.stopping"))
+
+    def mark() -> None:
+        for _ in range(500):
+            shutdown.mark_stopping()
+
+    threads = [threading.Thread(target=mark) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert caplog.messages == []
+
+
+def test_mark_stopping_keeps_simultaneous_extension(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    stop_file = str(tmp_path / "camera.pid.stopping")
+    shutdown.set_stop_file(stop_file)
+    read_stop_deadline = shutdown.read_stop_deadline
+    extension = threading.Thread(target=shutdown.extend_stop_timeout, args=(600.0,))
+
+    def read_and_extend(path: str) -> float | None:
+        """A camera asks for more time, right after mark_stopping() has read the old deadline."""
+        deadline = read_stop_deadline(path)
+        extension.start()
+        extension.join(timeout=0.5)
+        return deadline
+
+    monkeypatch.setattr(shutdown, "read_stop_deadline", read_and_extend)
+    shutdown.mark_stopping()
+    extension.join()
+
+    deadline = read_stop_deadline(stop_file)
+    assert deadline is not None and deadline > time.time() + 500.0
 
 
 def test_mark_stopping_notifies_systemd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

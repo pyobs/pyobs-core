@@ -60,6 +60,8 @@ _restart_warmup = False
 # a camera was closed without a warm-up for the restart, so a stop has to wait for the new process, see mark_stopping()
 _closed_cold = False
 _stop_after_restart = False
+
+# "pyobsd stop" sends SIGTERM and the stop command, which are handled in two threads
 _lock = threading.RLock()
 
 # how much time a stop gets until the new process has opened the cold camera and knows how long its warm-up takes
@@ -96,14 +98,14 @@ def mark_stopping() -> None:
             _stop_after_restart = True
         else:
             _restart_state = None
-    now = time.time()
-    _deadline = max(now + COLD_STOP_SECONDS if _stop_after_restart else now, _deadline or 0.0)
-    notify("STOPPING=1")
-    if restarting and _deadline > now:
-        # nobody was told about this during the restart
-        _announce_deadline(_deadline, _deadline - now)
-    elif _stop_file is not None:
-        _write_deadline(_stop_file, max(now, read_stop_deadline(_stop_file) or 0.0))
+        now = time.time()
+        _deadline = max(now + COLD_STOP_SECONDS if _stop_after_restart else now, _deadline or 0.0)
+        notify("STOPPING=1")
+        if restarting and _deadline > now:
+            # nobody was told about this during the restart
+            _announce_deadline(_deadline, _deadline - now)
+        elif _stop_file is not None:
+            _write_deadline(_stop_file, max(now, read_stop_deadline(_stop_file) or 0.0))
 
 
 def mark_restarting(state: dict[str, Any], warmup: bool = False) -> None:
@@ -224,9 +226,10 @@ def allow_stop() -> None:
 def extend_stop_timeout(seconds: float) -> None:
     """Asks for up to ``seconds`` more time to shut down, counted from now. Never raises."""
     global _deadline
-    _deadline = time.time() + seconds
-    if not is_restarting() or _stop_after_restart:
-        _announce_deadline(_deadline, seconds)
+    with _lock:
+        _deadline = time.time() + seconds
+        if not is_restarting() or _stop_after_restart:
+            _announce_deadline(_deadline, seconds)
 
 
 def _announce_deadline(deadline: float, seconds: float) -> None:

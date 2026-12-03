@@ -1,10 +1,12 @@
 import asyncio
+import contextlib
 import logging
 import logging.handlers
 import os
 import platform
 import signal
 import sys
+import time
 import warnings
 from collections.abc import Awaitable, Callable
 from io import StringIO
@@ -15,7 +17,7 @@ import yaml
 from pyobs.comm.dummy import DummyComm
 from pyobs.modules import Module, MultiModule
 from pyobs.object import get_class_from_string, get_object
-from pyobs.utils import shutdown
+from pyobs.utils import control, diagnostics, shutdown
 from pyobs.utils.config import pre_process_yaml
 from pyobs.utils.extras import missing_extra_message
 from pyobs.utils.logging.context import ModuleNameFilter
@@ -23,6 +25,9 @@ from pyobs.utils.versions import loaded_pyobs_packages
 
 # just init logger with something here, will be overwritten in __init__
 log = logging.getLogger(__name__)
+
+# how often the event loop shows that it is not blocked, for the control socket
+_HEARTBEAT_SECONDS = 1.0
 
 
 # --- IERS offline fallback ---------------------------------------------
@@ -108,6 +113,23 @@ class InfluxLogConfig(TypedDict):
     bucket: str
 
 
+def check_config(config: str) -> None:
+    """Check that the classes of the modules in a config file can be imported, without creating them.
+
+    Raises:
+        ValueError: If not, or if the file has an error.
+    """
+    try:
+        with StringIO(pre_process_yaml(config)) as f:
+            cfg: dict[str, Any] = yaml.safe_load(f)
+        get_class_from_string(cfg["class"])
+        for module in cfg.get("modules", {}).values():
+            if isinstance(module, dict):
+                get_class_from_string(module["class"])
+    except Exception as e:
+        raise ValueError(f"Error in {config}: {type(e).__name__}: {e}") from e
+
+
 def _stderr_is_journal() -> bool:
     """Whether stderr is connected to the systemd journal.
 
@@ -128,6 +150,16 @@ def _stderr_is_journal() -> bool:
 class Application:
     """Class for initializing and shutting down a pyobs process."""
 
+    # versions of the loaded pyobs packages, known once the module is created
+    _packages: dict[str, str] = {}
+
+    # what the modules wanted to keep, if this process was restarted
+    _restart_state: dict[str, Any] = {}
+
+    # whether a camera is still cold from before the restart, and whether to stop once it is open again
+    _cold_start = False
+    _stop_when_started = False
+
     def __init__(
         self,
         config: str | None = None,
@@ -140,6 +172,7 @@ class Application:
         iers_offline: bool = False,
         pid_file: str | None = None,
         stop_timeout: float = 30.0,
+        control_socket: str | None = None,
         **kwargs: Any,
     ):
         """Initializes a pyobs application.
@@ -172,9 +205,15 @@ class Application:
             stop_timeout: Seconds the shutdown may take after the first signal, unless the module asks for more
                 time (see pyobs.utils.shutdown). After that, plus a short grace time, the process ends itself.
                 pyobsd passes its own stop_timeout here.
+            control_socket: Path of the Unix socket to answer pyobsd on (see pyobs.utils.control), None for no socket.
         """
+        self._control_socket = control_socket
+        self._log_levels = diagnostics.TemporaryLogLevels()
         self._stop_timeout = float(stop_timeout)
         self._stopping = False
+        self._start_time = time.time()
+        self._restarted = shutdown.is_restarted()
+        self._restart_state, self._cold_start = shutdown.take_restart_state()
         # set once module.startup() has returned, see _signal_handler()
         self._started = False
         # set if a step of _main() raised, makes run() return 1
@@ -384,6 +423,10 @@ class Application:
         # signals
         for sig in (signal.SIGTERM, signal.SIGINT):
             self._loop.add_signal_handler(sig, self._signal_handler, sig)
+        if self._restarted:
+            shutdown.allow_stop()
+
+        control_server = self._start_control_server()
 
         self._loop.run_forever()
         try:
@@ -414,8 +457,19 @@ class Application:
             log.warning("Event loop reported as stopped before task cancellation finished.")
 
         # finished
+        if shutdown.is_restarting():
+            self._handle_pending_stop()
+        if control_server is not None:
+            control_server.close()
+            with contextlib.suppress(OSError):
+                os.remove(control.stacks_file_for(str(self._control_socket)))
         log.info("Closing loop...")
         self._loop.close()
+
+        if shutdown.is_restarting():
+            log.info("Restarting...")
+            shutdown.restart_process()
+            self._failed = True
 
         # shutdown is done, so a deadline from extend_stop_timeout() no longer applies
         shutdown.clear_stop_file()
@@ -428,15 +482,31 @@ class Application:
         # only the first signal starts the shutdown. The handlers stay installed, since removing them would
         # restore the default action, and a second SIGTERM (e.g. "pyobsd stop" run again) would then kill the
         # module in the middle of its shutdown (e.g. while a camera warms up)
-        if self._stopping:
+        if self._stopping and not shutdown.is_restarting():
             log.info("Got signal: %s, already shutting down.", sig)
             return
-        self._stopping = True
 
-        # let pyobsd/web-admin show the module as "stopping" until it is gone, and end the process if that
-        # takes too long, also when nobody waits to send SIGKILL
+        # let pyobsd/web-admin show the module as "stopping" until it is gone. If it is shutting down for a restart,
+        # it now stops instead
         shutdown.mark_stopping()
+        self._begin_shutdown()
+        log.info("Got signal: %s, shutting down.", sig)
+
+    def _begin_shutdown(self) -> None:
+        """Start the shutdown, for a stop or a restart."""
+        if self._stopping:
+            return
+
+        # end the process if the shutdown takes too long, also when nobody waits to send SIGKILL
         shutdown.start_watchdog(self._stop_timeout)
+
+        if self._cold_start and not self._started:
+            # only an open camera can warm up
+            log.info("A camera is still cold from before the restart, opening it first to warm it up.")
+            shutdown.extend_stop_timeout(shutdown.COLD_STOP_SECONDS)
+            self._stop_when_started = True
+            return
+        self._stopping = True
 
         if self._module is not None:
             self._module.quit()
@@ -452,7 +522,112 @@ class Application:
             self._main_task.cancel()
             self._loop.stop()
 
-        log.info("Got signal: %s, shutting down.", sig)
+    def request_restart(self, warmup: bool = False) -> None:
+        """Shut down and start again with the same command, in the same process. First checks in another process that
+        this would work, which takes some seconds, so it must not be called in the event loop.
+
+        Args:
+            warmup: Whether cooled cameras warm up first, also those that can stay cold.
+
+        Raises:
+            ValueError: If that's not possible, e.g. because of an error in the config file. The module goes on then.
+        """
+        if self._config is None or self._module is None or platform.system() == "Windows":
+            raise ValueError("This process can't restart itself.")
+        if shutdown.current_deadline() is None:
+            shutdown.check_restart()
+        # also if it began during the check
+        if shutdown.current_deadline() is not None:
+            raise ValueError("Already shutting down.")
+
+        try:
+            state = self._module.get_restart_state()
+        except Exception:
+            log.exception("Could not get the state to keep over the restart.")
+            state = {}
+        log.info("Shutting down for a restart.")
+        shutdown.mark_restarting(state, warmup)
+        # also started here, since a blocked event loop never gets to _begin_shutdown()
+        shutdown.start_watchdog(self._stop_timeout)
+        self._loop.call_soon_threadsafe(self._begin_shutdown)
+
+    def _handle_pending_stop(self) -> None:
+        """Let a SIGTERM that just came in still turn the restart into a stop, also without the event loop."""
+
+        def stop(*_: Any) -> None:
+            shutdown.mark_stopping()
+
+        signal.signal(signal.SIGTERM, stop)
+        with contextlib.suppress(RuntimeError):
+            self._loop.run_until_complete(asyncio.sleep(0))
+        # closing the loop would do this, and restore the default action
+        self._loop.remove_signal_handler(signal.SIGTERM)
+        signal.signal(signal.SIGTERM, stop)
+
+    def _start_control_server(self) -> control.ControlServer | None:
+        """Start answering on the control socket, if there should be one. The module also runs without it."""
+        if self._control_socket is None:
+            return None
+        self._heartbeat()
+        server = control.ControlServer(self._control_socket, self._handle_control_request)
+        try:
+            server.start()
+        except OSError as e:
+            log.warning("Could not create control socket %s: %s", self._control_socket, e)
+            return None
+        try:
+            diagnostics.dump_stacks_on_signal(control.stacks_file_for(self._control_socket))
+        except OSError as e:
+            log.warning("Could not create the file for stacks: %s", e)
+        return server
+
+    def _heartbeat(self) -> None:
+        """Note every second that the event loop is running, see _loop_blocked()."""
+        self._last_heartbeat = time.monotonic()
+        self._loop.call_later(_HEARTBEAT_SECONDS, self._heartbeat)
+
+    def _loop_blocked(self) -> float:
+        """For how many seconds the event loop has been blocked."""
+        return max(0.0, time.monotonic() - self._last_heartbeat - _HEARTBEAT_SECONDS)
+
+    def _handle_control_request(self, request: dict[str, Any], uid: int | None) -> dict[str, Any]:
+        """Run a command from the control socket. Called in a thread of its own, the event loop may be blocked."""
+        match request.get("command"):
+            case "status":
+                return {
+                    "pid": os.getpid(),
+                    "packages": self._packages,
+                    "start_time": self._start_time,
+                    "ready": self._started and not self._stopping,
+                    "stopping": self._stopping and not shutdown.is_restarting(),
+                    "restarting": shutdown.is_restarting(),
+                    "stop_deadline": shutdown.current_deadline(),
+                    "loop_blocked": self._loop_blocked(),
+                    "modules": self._module.control_status() if self._module is not None else [],
+                }
+            case "stop":
+                # the watchdog must also end a process whose event loop never gets to _begin_shutdown()
+                if not self._stopping or shutdown.is_restarting():
+                    log.info("Got stop command from user ID %s, shutting down.", uid)
+                    shutdown.mark_stopping()
+                    shutdown.start_watchdog(self._stop_timeout)
+                    self._loop.call_soon_threadsafe(self._begin_shutdown)
+                return {}
+            case "restart":
+                log.info("Got restart command from user ID %s.", uid)
+                self.request_restart(bool(request.get("warmup", False)))
+                return {}
+            case "log_level":
+                level, logger, minutes = request["level"], request.get("logger", ""), request.get("minutes", 30)
+                self._log_levels.set(level, logger, minutes)
+                log.info(
+                    "User ID %s set the log level of %s to %s for %g min.", uid, logger or "all loggers", level, minutes
+                )
+                return {}
+            case "stacks":
+                return diagnostics.stacks(self._loop)
+            case command:
+                raise ValueError(f"Unknown command: {command!r}")
 
     async def _main(self) -> None:
         """Actually run the application."""
@@ -489,13 +664,17 @@ class Application:
             # any installed distribution with broken dist-info, and that's not worth aborting
             # startup over.
             try:
-                packages = loaded_pyobs_packages()
+                packages = self._packages = loaded_pyobs_packages()
                 log.info("Loaded pyobs packages: %s", ", ".join(f"{k}={v}" for k, v in packages.items()))
             except Exception:
                 log.warning("Could not determine loaded pyobs package versions, continuing anyway.", exc_info=True)
 
+            self._module.set_restart_handler(self.request_restart)
+            self._module.set_restart_state(self._restart_state)
             await self._module.startup()
             self._started = True
+            if self._stop_when_started:
+                self._begin_shutdown()
             log.info("Started successfully.")
 
             # under systemd (Type=notify), the start only counts as done once the module is open. No-op otherwise
@@ -552,4 +731,4 @@ class GuiApplication(Application):
         self._qapp.exec()
 
 
-__all__ = ["Application", "GuiApplication"]
+__all__ = ["Application", "GuiApplication", "check_config"]

@@ -15,15 +15,24 @@ On the first signal, the application also starts a watchdog thread (:func:`start
 process with ``os._exit(1)`` if the shutdown runs past the deadline, so a module whose shutdown hangs does not
 stay "stopping" forever when nobody is waiting to send SIGKILL (``pyobsd stop --no-wait``, Ctrl+C on
 ``pyobsd stop``).
+
+A restart (:func:`mark_restarting`) is a shutdown that ends with the same command in the same process
+(:func:`restart_process`). Nobody stops the module then, so neither systemd nor the stop file hear about it.
 """
 
 from __future__ import annotations
 
+import contextvars
+import json
 import logging
 import os
+import signal
 import socket
+import subprocess
+import sys
 import threading
 import time
+from typing import Any
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +51,22 @@ _stop_file: str | None = None
 _deadline: float | None = None
 _watchdog: threading.Thread | None = None
 
+# during a restart, what the modules want to tell the new process (JSON), otherwise None
+_restart_state: str | None = None
+RESTART_STATE_ENV = "PYOBS_RESTART_STATE"
+_restart_warmup = False
+
+# a camera was closed without a warm-up for the restart, so a stop has to wait for the new process, see mark_stopping()
+_closed_cold = False
+_stop_after_restart = False
+_lock = threading.RLock()
+
+# how much time a stop gets until the new process has opened the cold camera and knows how long its warm-up takes
+COLD_STOP_SECONDS = 120.0
+
+# where the process was started, so that relative paths on its command line still work after a restart
+_start_directory: str | None = None
+
 
 def stop_file_for(pid_file: str) -> str:
     """Path of the stop file belonging to a PID file."""
@@ -59,22 +84,145 @@ def mark_stopping() -> None:
 
     In PID-file mode, the stop file is what makes pyobsd and web-admin show the module as "stopping". The deadline
     written is "now" (or a later one that is already there), which extends nothing, since they always wait at least
-    their own stop timeout. Under systemd, sends ``STOPPING=1``. Never raises."""
-    global _deadline
-    _deadline = max(time.time(), _deadline or 0.0)
+    their own stop timeout. Under systemd, sends ``STOPPING=1``. Never raises.
+
+    Turns a restart that is still shutting down into a stop. If a camera was already closed cold, the new process does
+    that, once it has opened the camera again."""
+    global _deadline, _restart_state, _stop_after_restart
+    with _lock:
+        restarting = is_restarting()
+        if _closed_cold:
+            _stop_after_restart = True
+        else:
+            _restart_state = None
+    now = time.time()
+    _deadline = max(now + COLD_STOP_SECONDS if _stop_after_restart else now, _deadline or 0.0)
     notify("STOPPING=1")
-    if _stop_file is not None:
-        _write_deadline(_stop_file, max(time.time(), read_stop_deadline(_stop_file) or 0.0))
+    if restarting and _deadline > now:
+        # nobody was told about this during the restart
+        _announce_deadline(_deadline, _deadline - now)
+    elif _stop_file is not None:
+        _write_deadline(_stop_file, max(now, read_stop_deadline(_stop_file) or 0.0))
+
+
+def mark_restarting(state: dict[str, Any], warmup: bool = False) -> None:
+    """Marks the module as shutting down for a restart. Called by the application.
+
+    systemd must not get ``STOPPING=1``: it would kill the new process after ``TimeoutStopSec``.
+
+    Args:
+        state: What the new process gets from :func:`take_restart_state`.
+        warmup: Whether cameras have to warm up, see :func:`close_cold`.
+    """
+    global _deadline, _restart_state, _restart_warmup
+    _restart_state = json.dumps(state)
+    _restart_warmup = warmup
+    _deadline = time.time()
+
+
+def is_restarting() -> bool:
+    """Whether the process starts again after its shutdown."""
+    return _restart_state is not None
+
+
+def close_cold() -> bool:
+    """Whether a cooled camera that is about to close can skip its warm-up, since the module starts again right away.
+    Only to be called if it then does so."""
+    global _closed_cold
+    with _lock:
+        if not is_restarting() or _restart_warmup:
+            return False
+        _closed_cold = True
+        return True
+
+
+def is_restarted() -> bool:
+    """Whether this process is the result of a restart. Only until :func:`take_restart_state` was called."""
+    return RESTART_STATE_ENV in os.environ
+
+
+def take_restart_state() -> tuple[dict[str, Any], bool]:
+    """What the modules had to say before the restart, and whether a camera is still cold from then. Removes it from the
+    environment."""
+    value = json.loads(os.environ.pop(RESTART_STATE_ENV, "{}"))
+    return value.get("state", {}), value.get("cold", False)
+
+
+def remember_start_directory() -> None:
+    """Remembers the working directory for a restart. Called before the process becomes a daemon."""
+    global _start_directory
+    try:
+        _start_directory = os.getcwd()
+    except OSError:
+        pass  # deleted
+
+
+def check_restart(timeout: float = 60.0) -> None:
+    """Runs the same command with ``--check`` in another process. This one still has the old packages loaded after an
+    update, so it can't tell whether the new program would start. Blocks for some seconds.
+
+    Raises:
+        ValueError: If the new program would not start.
+    """
+    command = [*_restart_command(), "--check"]
+    try:
+        result = subprocess.run(
+            command, cwd=_start_directory, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise ValueError(f"Not restarting, the check failed: {e}") from e
+    if result.returncode != 0:
+        # the last line of a traceback has the error
+        lines = result.stderr.strip().splitlines() or [f"exit code {result.returncode}"]
+        raise ValueError(f"Not restarting: {lines[-1]}")
+
+
+def _restart_command() -> list[str]:
+    return [sys.executable, *sys.orig_argv[1:]]
+
+
+def restart_process() -> None:
+    """Replaces the running program with the same command, in the same process. Only returns if that fails."""
+    assert _restart_state is not None
+    try:
+        os.environ[RESTART_STATE_ENV] = json.dumps({"state": json.loads(_restart_state), "cold": _closed_cold})
+        if _start_directory is not None:
+            os.chdir(_start_directory)
+        # files opened by C libraries would stay open, e.g. the USB device of a camera. And in a daemon, stdin, stdout
+        # and stderr would be closed
+        for fd in map(int, os.listdir("/dev/fd")):
+            try:
+                os.set_inheritable(fd, fd <= 2)
+            except OSError:
+                pass  # the one of listdir() itself
+        _flush_logs()
+        # a SIGTERM from now on waits until the new program can handle it, see allow_stop()
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+        if _stop_after_restart:
+            signal.pthread_kill(threading.get_ident(), signal.SIGTERM)
+        os.execv(sys.executable, _restart_command())
+    except OSError as e:
+        log.error("Could not restart: %s", e)
+
+
+def allow_stop() -> None:
+    """Lets a SIGTERM through that came during the restart. Called by the application once it can handle it."""
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
 
 
 def extend_stop_timeout(seconds: float) -> None:
     """Asks for up to ``seconds`` more time to shut down, counted from now. Never raises."""
     global _deadline
     _deadline = time.time() + seconds
+    if not is_restarting() or _stop_after_restart:
+        _announce_deadline(_deadline, seconds)
+
+
+def _announce_deadline(deadline: float, seconds: float) -> None:
     # systemd doesn't show the extended deadline, so put it into the status text for "pyobsd status"
-    notify(f"EXTEND_TIMEOUT_USEC={int(seconds * 1_000_000)}\n{STATUS_PREFIX}{_deadline:.3f}")
+    notify(f"EXTEND_TIMEOUT_USEC={int(seconds * 1_000_000)}\n{STATUS_PREFIX}{deadline:.3f}")
     if _stop_file is not None:
-        _write_deadline(_stop_file, time.time() + seconds)
+        _write_deadline(_stop_file, deadline)
 
 
 def clear_stop_file() -> None:
@@ -131,8 +279,12 @@ def start_watchdog(stop_timeout: float, grace: float = WATCHDOG_GRACE_SECONDS, i
     if _watchdog is not None:
         return
     default_deadline = time.time() + stop_timeout
+    # threads start with an empty context, so pass ours on: it has the module name for the log
     _watchdog = threading.Thread(
-        target=_watch, args=(default_deadline, grace, interval), name="pyobs-shutdown-watchdog", daemon=True
+        target=contextvars.copy_context().run,
+        args=(_watch, default_deadline, grace, interval),
+        name="pyobs-shutdown-watchdog",
+        daemon=True,
     )
     _watchdog.start()
 
@@ -148,14 +300,21 @@ def _watch(default_deadline: float, grace: float, interval: float) -> None:
             break
         time.sleep(min(interval, deadline - now))
 
+    if is_restarting():
+        log.error("Shutdown did not finish in time, restarting now.")
+        restart_process()
     log.error("Shutdown did not finish in time, exiting now.")
     clear_stop_file()
+    _flush_logs()
+    os._exit(1)
+
+
+def _flush_logs() -> None:
     for handler in logging.getLogger().handlers:
         try:
             handler.flush()
         except Exception:
             pass
-    os._exit(1)
 
 
 def notify(message: str) -> bool:
@@ -198,6 +357,15 @@ __all__ = [
     "stop_file_for",
     "set_stop_file",
     "mark_stopping",
+    "mark_restarting",
+    "is_restarting",
+    "close_cold",
+    "allow_stop",
+    "is_restarted",
+    "take_restart_state",
+    "remember_start_directory",
+    "check_restart",
+    "restart_process",
     "extend_stop_timeout",
     "clear_stop_file",
     "read_stop_deadline",

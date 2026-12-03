@@ -4,11 +4,11 @@ function _pyobsd()
   prev="${COMP_WORDS[$COMP_CWORD - 1]}"
   words=""
   case "${prev}" in
-    start|stop|restart)
+    start|stop|restart|log-level|stacks)
       words=`pyobsd list`
       ;;
     *)
-      words="start stop restart status";;
+      words="start stop restart status log-level stacks";;
   esac
   COMPREPLY=($(compgen -W "$words" -- $latest))
   return 0

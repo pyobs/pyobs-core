@@ -479,6 +479,7 @@ class XmppComm(Comm):
         if client is not self._xmpp:
             # stale event from a client that's already been replaced/aborted
             return
+        self._connected = False
         # note: self._capabilities holds our *own* capabilities, set once in open(); keep them,
         # they are re-advertised on the new client in _connect() (#1115)
 
@@ -506,6 +507,11 @@ class XmppComm(Comm):
     def name(self) -> str | None:
         """Name of this client."""
         return self._user
+
+    @property
+    def connected(self) -> bool:
+        """Whether there is a connection to the XMPP server."""
+        return self._connected
 
     def _get_full_client_name(self, name: str) -> str:
         """Builds full JID from a given username.

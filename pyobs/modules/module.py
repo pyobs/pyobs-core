@@ -170,6 +170,10 @@ class Module(Object, IModule, IConfig):
         self._closing = asyncio.Event()
         self._quit_parent: Callable[[], None] | None = None  # set by MultiModule
 
+        # restart, see request_restart()
+        self._restart_handler: Callable[[bool], None] | None = None
+        self._restart_state: dict[str, Any] = {}
+
         # exception types this module has opted out of logging locally (see _disable_exception_logging)
         self._disabled_exception_logging: tuple[type[exc.PyobsError], ...] = ()
 
@@ -429,6 +433,12 @@ class Module(Object, IModule, IConfig):
                     "/".join(gap_interfaces),
                 )
 
+        if self._restart_state:
+            try:
+                await self.restore_restart_state(self._restart_state)
+            except Exception:
+                log.exception("Could not restore the state of module %s from before the restart.", self.name)
+
         # a stateful interface with no published state by now isn't a transient, self-healing
         # condition -- it's a standing defect (missing placeholder publish in open()) that sits
         # there on every single startup until fixed, so this is an error, not a warning, even
@@ -643,6 +653,51 @@ class Module(Object, IModule, IConfig):
             self._quit_parent()
         else:
             asyncio.get_running_loop().stop()
+
+    async def request_restart(self, warmup: bool = False) -> None:
+        """Shut down this process and start it again, e.g. for a driver that can't recover otherwise. Returns when the
+        shutdown begins, after a check that takes some seconds. Restarts all modules of a MultiModule.
+
+        Args:
+            warmup: Whether cooled cameras warm up first, also those that can stay cold.
+
+        Raises:
+            ValueError: If that's not possible, e.g. because of an error in the config file. The module goes on then.
+        """
+        if self._restart_handler is None:
+            raise ValueError("This process can't restart itself.")
+        await asyncio.to_thread(self._restart_handler, warmup)
+
+    def set_restart_handler(self, handler: Callable[[bool], None]) -> None:
+        """Sets what request_restart() calls. Used by the application."""
+        self._restart_handler = handler
+
+    def set_restart_state(self, state: dict[str, Any]) -> None:
+        """Sets what startup() passes to restore_restart_state(). Used by the application."""
+        self._restart_state = state
+
+    def get_restart_state(self) -> dict[str, Any]:
+        """What this module needs to know after a restart, as JSON. Overwrite together with restore_restart_state().
+
+        Called before the shutdown, from another thread, possibly while the event loop is blocked, so it should only
+        read attributes."""
+        return {}
+
+    async def restore_restart_state(self, state: dict[str, Any]) -> None:
+        """Gets what get_restart_state() returned before the restart, if anything, once the module is open."""
+
+    def control_status(self) -> list[dict[str, Any]]:
+        """Status of this module for the control socket, with one entry per module in this process.
+
+        Called from another thread, possibly while the event loop is blocked, so it only reads attributes."""
+        return [
+            {
+                "name": self.name,
+                "state": self._state.value,
+                "error": self._error_string,
+                "connected": self._comm.connected if self._comm is not None else None,
+            }
+        ]
 
     async def execute(self, method: str, *args: Any, **kwargs: Any) -> Any:
         """Execute a local method safely with type conversion
@@ -1086,6 +1141,23 @@ class MultiModule(Module):
                 await obj.close()
 
         await Module.close(self)
+
+    def set_restart_handler(self, handler: Callable[[bool], None]) -> None:
+        for mod in self._modules.values():
+            mod.set_restart_handler(handler)
+        super().set_restart_handler(handler)
+
+    def set_restart_state(self, state: dict[str, Any]) -> None:
+        for name, mod in self._modules.items():
+            mod.set_restart_state(state.get(name, {}))
+
+    def get_restart_state(self) -> dict[str, Any]:
+        """States of all sub-modules."""
+        return {name: mod.get_restart_state() for name, mod in self._modules.items()}
+
+    def control_status(self) -> list[dict[str, Any]]:
+        """Status of all sub-modules."""
+        return [status for mod in self._modules.values() for status in mod.control_status()]
 
     def quit(self) -> None:
         """Quit all sub-modules."""

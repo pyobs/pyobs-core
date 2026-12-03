@@ -657,7 +657,7 @@ def test_cli_restart_kill(dirs, mocker, monkeypatch) -> None:
 
     pyobsd.main()
 
-    restart.assert_called_once_with(modules=["camera"], kill=True, wait=True)
+    restart.assert_called_once_with(modules=["camera"], kill=True, wait=True, warmup=False)
 
 
 @pytest.mark.parametrize("command", ["start", "restart"])

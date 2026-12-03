@@ -9,6 +9,48 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+## [2.37.0] - 2026-12-03
+
+### Added
+
+- Control socket: a module started by `pyobsd` or with a PID file answers on `run/<module>.sock`, also while its event
+  loop is blocked.
+  `pyobsd status` shows errors, a blocked event loop and a lost connection (with `--json` in the new field `control`).
+  In PID-file mode, `pyobsd stop` also ends a module with a blocked event loop if nobody waits to kill it. New option
+  `pyobs --control-socket`. Step 1 of `specs/plans/2026-12-03-module-control-socket.md`.
+- `pyobsd log-level <module> <level>`: changes the log level of a running module, also for a single logger
+  (`--logger`), and back after 30 minutes (`--minutes`).
+- `pyobsd stacks <module>`: shows where every thread and asyncio task of a running module is, also if its event loop is
+  blocked or a C library keeps all of Python from running. Step 2 of the same plan.
+- `Module.request_restart()`: a module can restart its own process, e.g. if a driver can't recover otherwise. With
+  `get_restart_state()` and `restore_restart_state()`, it can keep something over the restart. Step 3 of the same plan.
+- `Comm.connected`: whether there is a connection to the server.
+- Cooled cameras can stay cold during a restart and keep their setpoint, if the driver sets `_cooling_survives_restart`
+  (so far only `DummyCamera`). `pyobsd restart --warmup` warms them up first. Step 4 of the same plan.
+
+### Changed
+
+- `pyobsd restart` restarts running modules in the same process, so the PID and the systemd unit stay. A module that
+  would not start again, e.g. because of an error in its config file or a broken package update, now refuses and goes on
+  running. It checks that with the new option `pyobs --check`. Changed options of pyobsd need a stop and start.
+
+## [2.36.1] - 2026-12-02
+
+### Changed
+
+- A missing package from the `full` extra now ends in a hint ("needs pyobs-core[full]") instead of a bare
+  `ModuleNotFoundError` (#1111).
+
+### Fixed
+
+- `XmppComm`: a module keeps its capabilities and event features after a reconnect (#1115), a failing reconnect is logged
+  and retried up to 5 times before the module quits (#1154), and events that are no longer subscribed are no longer
+  advertised (#1153).
+- `WeatherAwareMixin`: a missing or too old weather state only counts as bad weather after 3 checks in a row, so a
+  telescope is no longer parked right after the start of its module (#1005).
+- The schemas of `GoodWeatherEvent` and `TaskStartedEvent` include `eta`. Types that can't be resolved for a schema are
+  now logged (#1136).
+
 ## [2.36.0] - 2026-12-02
 
 ### Added

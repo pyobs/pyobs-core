@@ -74,6 +74,15 @@ class PyobsCLI(CLI):
             help="seconds the shutdown may take before the module ends itself, unless it asked for more time",
         )
 
+        # what pyobsd talks to
+        self._parser.add_argument(
+            "--control-socket",
+            type=str,
+            default=None,
+            metavar="FILE",
+            help="Unix socket on which the module answers pyobsd (default: next to the PID file, if there is one)",
+        )
+
         # debug stuff
         self._parser.add_argument(
             "--debug-time",
@@ -91,6 +100,7 @@ class PyobsCLI(CLI):
         return Application(**kwargs)
 
     def run(self) -> None:
+        from pyobs.utils.control import SOCKET_SUFFIX
         from pyobs.utils.extras import import_or_exit
         from pyobs.utils.time import Time
 
@@ -106,6 +116,13 @@ class PyobsCLI(CLI):
 
         # get full path of config
         self._config["config"] = os.path.abspath(self._config["config"])
+
+        # a module with a PID file always gets a control socket, next to it, where pyobsd looks for it. Absolute for the
+        # same reason as the PID file, see _start_daemon
+        if self._config["control_socket"] is None and self._config["pid_file"] is not None:
+            self._config["control_socket"] = os.path.splitext(self._config["pid_file"])[0] + SOCKET_SUFFIX
+        if self._config["control_socket"] is not None:
+            self._config["control_socket"] = os.path.abspath(self._config["control_socket"])
 
         # influx?
         if self._config["influx_log"] and isinstance(self._config["influx_log"], list):

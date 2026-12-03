@@ -41,7 +41,16 @@ def test_exec(tmp_path, execv) -> None:
 
     execv.assert_called_once_with(
         "/usr/bin/pyobs",
-        ["/usr/bin/pyobs", "--log-level", "info", "--stop-timeout", "30.0", str(tmp_path / "config" / "camera.yaml")],
+        [
+            "/usr/bin/pyobs",
+            "--log-level",
+            "info",
+            "--stop-timeout",
+            "30.0",
+            "--control-socket",
+            str(tmp_path / "run" / "camera.sock"),
+            str(tmp_path / "config" / "camera.yaml"),
+        ],
     )
 
 
@@ -58,6 +67,8 @@ def test_exec_options(tmp_path, execv) -> None:
         "debug",
         "--stop-timeout",
         "60",
+        "--control-socket",
+        str(tmp_path / "run" / "camera.sock"),
         str(tmp_path / "config" / "camera.yaml"),
         "--log-file",
         str(tmp_path / "log" / "camera.log"),

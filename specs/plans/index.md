@@ -427,3 +427,6 @@ Implementation plans, checklist-style. Newest at the bottom.
   `BufferedPublisher` in core (`time=` as point time), `pyobs.utils.publisher` importable without pandas,
   cloudcover's `measurement_log` replaced by a `publisher` option. **done** (core 2.36.0, cloudcover 2.0.0; manual outage check open) (Repos: pyobs-core,
   pyobs-allsky-cloudcover, pytel-dev)
+- [2026-12-03-module-control-socket.md](2026-12-03-module-control-socket.md): control socket for modules (`status`,
+  `stop`, `restart`, `log_level`, `stacks`), restart in the same process, cooled cameras stay cold. **step 1 implemented** (Repos:
+  pyobs-core, pyobs-qhyccd, pyobs-asi, pyobs-fli, pyobs-flipro, pyobs-sbig)

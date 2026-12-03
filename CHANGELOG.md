@@ -9,6 +9,15 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Added
+
+- Control socket: a module started by `pyobsd` or with a PID file answers on `run/<module>.sock`, also while its event
+  loop is blocked.
+  `pyobsd status` shows errors, a blocked event loop and a lost connection (with `--json` in the new field `control`).
+  In PID-file mode, `pyobsd stop` also ends a module with a blocked event loop if nobody waits to kill it. New option
+  `pyobs --control-socket`. Step 1 of `specs/plans/2026-12-03-module-control-socket.md`.
+- `Comm.connected`: whether there is a connection to the server.
+
 ## [2.36.0] - 2026-12-02
 
 ### Added

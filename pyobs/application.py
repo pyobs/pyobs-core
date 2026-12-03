@@ -5,6 +5,7 @@ import os
 import platform
 import signal
 import sys
+import time
 import warnings
 from collections.abc import Awaitable, Callable
 from io import StringIO
@@ -15,7 +16,7 @@ import yaml
 from pyobs.comm.dummy import DummyComm
 from pyobs.modules import Module, MultiModule
 from pyobs.object import get_class_from_string, get_object
-from pyobs.utils import shutdown
+from pyobs.utils import control, shutdown
 from pyobs.utils.config import pre_process_yaml
 from pyobs.utils.extras import missing_extra_message
 from pyobs.utils.logging.context import ModuleNameFilter
@@ -23,6 +24,9 @@ from pyobs.utils.versions import loaded_pyobs_packages
 
 # just init logger with something here, will be overwritten in __init__
 log = logging.getLogger(__name__)
+
+# how often the event loop shows that it is not blocked, for the control socket
+_HEARTBEAT_SECONDS = 1.0
 
 
 # --- IERS offline fallback ---------------------------------------------
@@ -128,6 +132,9 @@ def _stderr_is_journal() -> bool:
 class Application:
     """Class for initializing and shutting down a pyobs process."""
 
+    # versions of the loaded pyobs packages, known once the module is created
+    _packages: dict[str, str] = {}
+
     def __init__(
         self,
         config: str | None = None,
@@ -140,6 +147,7 @@ class Application:
         iers_offline: bool = False,
         pid_file: str | None = None,
         stop_timeout: float = 30.0,
+        control_socket: str | None = None,
         **kwargs: Any,
     ):
         """Initializes a pyobs application.
@@ -172,7 +180,9 @@ class Application:
             stop_timeout: Seconds the shutdown may take after the first signal, unless the module asks for more
                 time (see pyobs.utils.shutdown). After that, plus a short grace time, the process ends itself.
                 pyobsd passes its own stop_timeout here.
+            control_socket: Path of the Unix socket to answer pyobsd on (see pyobs.utils.control), None for no socket.
         """
+        self._control_socket = control_socket
         self._stop_timeout = float(stop_timeout)
         self._stopping = False
         # set once module.startup() has returned, see _signal_handler()
@@ -385,6 +395,8 @@ class Application:
         for sig in (signal.SIGTERM, signal.SIGINT):
             self._loop.add_signal_handler(sig, self._signal_handler, sig)
 
+        control_server = self._start_control_server()
+
         self._loop.run_forever()
         try:
             self._loop.run_until_complete(self._main_task)
@@ -414,6 +426,8 @@ class Application:
             log.warning("Event loop reported as stopped before task cancellation finished.")
 
         # finished
+        if control_server is not None:
+            control_server.close()
         log.info("Closing loop...")
         self._loop.close()
 
@@ -431,6 +445,11 @@ class Application:
         if self._stopping:
             log.info("Got signal: %s, already shutting down.", sig)
             return
+        self._begin_stop()
+        log.info("Got signal: %s, shutting down.", sig)
+
+    def _begin_stop(self) -> None:
+        """Start the shutdown."""
         self._stopping = True
 
         # let pyobsd/web-admin show the module as "stopping" until it is gone, and end the process if that
@@ -452,7 +471,55 @@ class Application:
             self._main_task.cancel()
             self._loop.stop()
 
-        log.info("Got signal: %s, shutting down.", sig)
+    def _start_control_server(self) -> control.ControlServer | None:
+        """Start answering on the control socket, if there should be one. The module also runs without it."""
+        if self._control_socket is None:
+            return None
+        self._heartbeat()
+        server = control.ControlServer(self._control_socket, self._handle_control_request)
+        try:
+            server.start()
+        except OSError as e:
+            log.warning("Could not create control socket %s: %s", self._control_socket, e)
+            return None
+        return server
+
+    def _heartbeat(self) -> None:
+        """Note every second that the event loop is running, see _loop_blocked()."""
+        self._last_heartbeat = time.monotonic()
+        self._loop.call_later(_HEARTBEAT_SECONDS, self._heartbeat)
+
+    def _loop_blocked(self) -> float:
+        """For how many seconds the event loop has been blocked."""
+        return max(0.0, time.monotonic() - self._last_heartbeat - _HEARTBEAT_SECONDS)
+
+    def _handle_control_request(self, request: dict[str, Any], uid: int | None) -> dict[str, Any]:
+        """Run a command from the control socket. Called in a thread of its own, the event loop may be blocked."""
+        match request.get("command"):
+            case "status":
+                return {
+                    "pid": os.getpid(),
+                    "packages": self._packages,
+                    "stopping": self._stopping,
+                    "stop_deadline": shutdown.current_deadline(),
+                    "loop_blocked": self._loop_blocked(),
+                    "modules": self._module.control_status() if self._module is not None else [],
+                }
+            case "stop":
+                # the watchdog must also end a process whose event loop never gets to _begin_stop()
+                if not self._stopping:
+                    shutdown.mark_stopping()
+                    shutdown.start_watchdog(self._stop_timeout)
+                self._loop.call_soon_threadsafe(self._stop_by_control, uid)
+                return {}
+            case command:
+                raise ValueError(f"Unknown command: {command!r}")
+
+    def _stop_by_control(self, uid: int | None) -> None:
+        """React to "stop" from the control socket. pyobsd sends it in addition to SIGTERM, so it often comes second."""
+        if not self._stopping:
+            log.info("Got stop command from user ID %s, shutting down.", uid)
+            self._begin_stop()
 
     async def _main(self) -> None:
         """Actually run the application."""
@@ -489,7 +556,7 @@ class Application:
             # any installed distribution with broken dist-info, and that's not worth aborting
             # startup over.
             try:
-                packages = loaded_pyobs_packages()
+                packages = self._packages = loaded_pyobs_packages()
                 log.info("Loaded pyobs packages: %s", ", ".join(f"{k}={v}" for k, v in packages.items()))
             except Exception:
                 log.warning("Could not determine loaded pyobs package versions, continuing anyway.", exc_info=True)

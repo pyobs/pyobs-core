@@ -644,6 +644,19 @@ class Module(Object, IModule, IConfig):
         else:
             asyncio.get_running_loop().stop()
 
+    def control_status(self) -> list[dict[str, Any]]:
+        """Status of this module for the control socket, with one entry per module in this process.
+
+        Called from another thread, possibly while the event loop is blocked, so it only reads attributes."""
+        return [
+            {
+                "name": self.name,
+                "state": self._state.value,
+                "error": self._error_string,
+                "connected": self._comm.connected if self._comm is not None else None,
+            }
+        ]
+
     async def execute(self, method: str, *args: Any, **kwargs: Any) -> Any:
         """Execute a local method safely with type conversion
 
@@ -1086,6 +1099,10 @@ class MultiModule(Module):
                 await obj.close()
 
         await Module.close(self)
+
+    def control_status(self) -> list[dict[str, Any]]:
+        """Status of all sub-modules."""
+        return [status for mod in self._modules.values() for status in mod.control_status()]
 
     def quit(self) -> None:
         """Quit all sub-modules."""

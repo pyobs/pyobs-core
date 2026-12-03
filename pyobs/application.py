@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import logging
 import logging.handlers
 import os
@@ -16,7 +17,7 @@ import yaml
 from pyobs.comm.dummy import DummyComm
 from pyobs.modules import Module, MultiModule
 from pyobs.object import get_class_from_string, get_object
-from pyobs.utils import control, shutdown
+from pyobs.utils import control, diagnostics, shutdown
 from pyobs.utils.config import pre_process_yaml
 from pyobs.utils.extras import missing_extra_message
 from pyobs.utils.logging.context import ModuleNameFilter
@@ -183,6 +184,7 @@ class Application:
             control_socket: Path of the Unix socket to answer pyobsd on (see pyobs.utils.control), None for no socket.
         """
         self._control_socket = control_socket
+        self._log_levels = diagnostics.TemporaryLogLevels()
         self._stop_timeout = float(stop_timeout)
         self._stopping = False
         # set once module.startup() has returned, see _signal_handler()
@@ -428,6 +430,8 @@ class Application:
         # finished
         if control_server is not None:
             control_server.close()
+            with contextlib.suppress(OSError):
+                os.remove(control.stacks_file_for(str(self._control_socket)))
         log.info("Closing loop...")
         self._loop.close()
 
@@ -482,6 +486,10 @@ class Application:
         except OSError as e:
             log.warning("Could not create control socket %s: %s", self._control_socket, e)
             return None
+        try:
+            diagnostics.dump_stacks_on_signal(control.stacks_file_for(self._control_socket))
+        except OSError as e:
+            log.warning("Could not create the file for stacks: %s", e)
         return server
 
     def _heartbeat(self) -> None:
@@ -512,6 +520,15 @@ class Application:
                     shutdown.start_watchdog(self._stop_timeout)
                 self._loop.call_soon_threadsafe(self._stop_by_control, uid)
                 return {}
+            case "log_level":
+                level, logger, minutes = request["level"], request.get("logger", ""), request.get("minutes", 30)
+                self._log_levels.set(level, logger, minutes)
+                log.info(
+                    "User ID %s set the log level of %s to %s for %g min.", uid, logger or "all loggers", level, minutes
+                )
+                return {}
+            case "stacks":
+                return diagnostics.stacks(self._loop)
             case command:
                 raise ValueError(f"Unknown command: {command!r}")
 

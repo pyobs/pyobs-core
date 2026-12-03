@@ -147,6 +147,15 @@ There are four basic commands:
     loop is blocked, that is shown behind it. With **--json**, the whole answer is in ``"control"``, which is ``null`` if
     the module can't be asked (e.g. started with an older pyobs-core, or no access to its socket).
 
+:pyobsd log-level <module> <level>:
+    Changes the log level of a running module without a restart, e.g. ``pyobsd log-level camera debug``. It goes back to
+    the old level after 30 minutes (**--minutes**) or when the module restarts. **--logger** limits it to one logger,
+    e.g. ``--logger pyobs_qhyccd``. Without that, **debug** also logs everything sent and received via XMPP.
+
+:pyobsd stacks <module>:
+    Shows where every thread and asyncio task of a running module is, e.g. to find out why it hangs. If the module
+    doesn't answer, because a C library keeps all of Python from running, it only shows the threads.
+
 :pyobsd setup:
     Sets up the host, see :ref:`cli-pyobsd-setup`.
 

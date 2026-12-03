@@ -1,6 +1,6 @@
 # Plan: control socket and restart for modules
 
-Status: step 1 implemented (not released), the rest is proposed.
+Status: steps 1 (#1157) and 2 implemented (not released), the rest is proposed.
 Repos: pyobs-core, pyobs-qhyccd, pyobs-asi, pyobs-fli, pyobs-flipro, pyobs-sbig
 
 ## Summary
@@ -65,8 +65,9 @@ Why:
 - **`stacks`** contains file, line and function, never variable values, since those can contain passwords. For a waiting
   task, `Task.get_stack()` returns a single frame, so the chain of awaited coroutines has to be followed.
 - **If a C library holds the GIL**, no Python thread runs and the socket does not answer. For that case,
-  `faulthandler.register(SIGUSR1)` writes the thread stacks. stderr is `/dev/null` in PID-file mode, so it writes to
-  `<run_path>/<name>.stacks` there.
+  `faulthandler.register(SIGUSR1)` writes the thread stacks to `<run_path>/<name>.stacks`, in both modes. pyobsd gets the
+  PID from the socket (`SO_PEERCRED`) and only sends the signal if the process has a handler for it, since SIGUSR1 would
+  end it otherwise (e.g. a module with an older pyobs-core).
 
 ### Restart
 
@@ -148,7 +149,7 @@ Each step is one PR. Steps 1 and 2 do not change how modules stop or restart.
 
 - [x] **1. Socket with `status` and `stop`:** `pyobs/utils/control.py`, `--control-socket`, `pyobsd status`.
   Tests: blocked loop, stale socket file, path too long, `MultiModule`, `stop` while blocked.
-- [ ] **2. `log_level` and `stacks`:** both commands in pyobsd, SIGUSR1. Tests: level goes back, no variable values in the
+- [x] **2. `log_level` and `stacks`:** both commands in pyobsd, SIGUSR1. Tests: level goes back, no variable values in the
   stacks, awaited coroutines are followed.
 - [ ] **3. Restart, always with warm-up:** `request_restart()`, restart state, PID-file mode, watchdog, `pyobsd restart`.
   Tests with real processes in PID-file mode: same PID, PID file kept, broken config refused, stop during a restart,

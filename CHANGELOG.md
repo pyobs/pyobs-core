@@ -9,6 +9,11 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Fixed
+
+- `pyobs --check`, and with it every restart, now also refuses a config with an unknown option of a module or its comm.
+  Before, the module shut down and could not be created again.
+
 ## [2.37.0] - 2026-12-03
 
 ### Added

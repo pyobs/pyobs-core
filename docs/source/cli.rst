@@ -72,8 +72,9 @@ The command accepts the following optional parameters:
     socket.
 
 :--check:
-    Only checks that the module could be created (options, config file, classes), without running it. A module does this
-    before it restarts.
+    Only checks the command line and the config file: whether the classes of the modules can be imported, and have all the
+    given options. It does not check the values, and does not run the module. A module does this before it restarts. A
+    few classes don't list all their options, for those it may report an option that is fine.
 
 :--gui:
     Shows an additional GUI, which is especially useful under Windows, where a graceful exit is otherwise

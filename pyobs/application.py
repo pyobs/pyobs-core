@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import inspect
 import logging
 import logging.handlers
 import os
@@ -8,7 +9,7 @@ import signal
 import sys
 import time
 import warnings
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection, Iterator
 from io import StringIO
 from typing import Any, TypedDict
 
@@ -113,21 +114,48 @@ class InfluxLogConfig(TypedDict):
     bucket: str
 
 
-def check_config(config: str) -> None:
-    """Check that the classes of the modules in a config file can be imported, without creating them.
+def check_config(config: str, known_options: Collection[str] = ()) -> None:
+    """Check a config file without creating the modules, since some constructors already access the hardware: whether
+    the classes of the modules and their comms can be imported, and have all the given options.
+
+    Args:
+        config: Name of config file.
+        known_options: Options that are fine, see _config_options(). For classes that don't list all their options.
 
     Raises:
-        ValueError: If not, or if the file has an error.
+        ValueError: If there is an error.
     """
     try:
         with StringIO(pre_process_yaml(config)) as f:
             cfg: dict[str, Any] = yaml.safe_load(f)
-        get_class_from_string(cfg["class"])
-        for module in cfg.get("modules", {}).values():
-            if isinstance(module, dict):
-                get_class_from_string(module["class"])
+        for obj in _configured_objects(cfg):
+            klass = get_class_from_string(obj["class"])
+            accepted = {
+                name
+                for base in klass.__mro__
+                if inspect.isfunction(init := base.__dict__.get("__init__"))
+                for name in inspect.signature(init).parameters
+            }
+            for name in obj:
+                if name != "class" and name not in accepted and f"{obj['class']}.{name}" not in known_options:
+                    raise TypeError(f"{obj['class']} has no option {name!r}")
     except Exception as e:
         raise ValueError(f"Error in {config}: {type(e).__name__}: {e}") from e
+
+
+def _configured_objects(cfg: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """The modules in a config and their comms."""
+    for module in (cfg, *cfg.get("modules", {}).values()):
+        if isinstance(module, dict):
+            yield module
+            comm = module.get("comm")
+            if isinstance(comm, dict):
+                yield comm
+
+
+def _config_options(cfg: dict[str, Any]) -> list[str]:
+    """All options in a config, as <class>.<option>."""
+    return [f"{obj.get('class')}.{name}" for obj in _configured_objects(cfg) for name in obj]
 
 
 def _stderr_is_journal() -> bool:
@@ -159,6 +187,9 @@ class Application:
     # whether a camera is still cold from before the restart, and whether to stop once it is open again
     _cold_start = False
     _stop_when_started = False
+
+    # what this process was started with, see check_config()
+    _known_options: list[str] = []
 
     def __init__(
         self,
@@ -335,6 +366,7 @@ class Application:
             log.info("Loading configuration from %s...", config)
             with StringIO(pre_process_yaml(config)) as f:
                 cfg: dict[str, Any] = yaml.safe_load(f)
+            self._known_options = _config_options(cfg)
 
             # get module class
             class_name = cfg["class"]
@@ -535,7 +567,7 @@ class Application:
         if self._config is None or self._module is None or platform.system() == "Windows":
             raise ValueError("This process can't restart itself.")
         if shutdown.current_deadline() is None:
-            shutdown.check_restart()
+            shutdown.check_restart(self._known_options)
         # also if it began during the check
         if shutdown.current_deadline() is not None:
             raise ValueError("Already shutting down.")

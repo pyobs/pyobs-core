@@ -141,8 +141,12 @@ class PyobsDaemonCLI(CLI):
         )
         restart_parser = sp.add_parser("restart", help="restart modules")
         restart_parser.add_argument("modules", type=str, nargs="*")
-        restart_parser.add_argument(
+        restart_mode = restart_parser.add_mutually_exclusive_group()
+        restart_mode.add_argument(
             "--kill", action="store_true", help="send SIGKILL right away instead of a normal stop, then start"
+        )
+        restart_mode.add_argument(
+            "--warmup", action="store_true", help="warm up cooled cameras first, also those that can stay cold"
         )
         restart_parser.add_argument(
             "--no-wait",
@@ -270,7 +274,10 @@ class PyobsDaemonCLI(CLI):
                     daemon.stop(modules=self._config["modules"], wait=not self._config["no_wait"])
             case "restart":
                 daemon.restart(
-                    modules=self._config["modules"], kill=self._config["kill"], wait=not self._config["no_wait"]
+                    modules=self._config["modules"],
+                    kill=self._config["kill"],
+                    wait=not self._config["no_wait"],
+                    warmup=self._config["warmup"],
                 )
             case "status":
                 daemon.status(print_json=self._config["json"], cpu_interval=self._config["cpu_interval"])
@@ -517,9 +524,11 @@ class PyobsDaemonBase(abc.ABC):
         """Kills the given modules, or all running ones, without a shutdown."""
 
     @abc.abstractmethod
-    def restart(self, modules: list[str] | None = None, kill: bool = False, wait: bool = True) -> None:
+    def restart(
+        self, modules: list[str] | None = None, kill: bool = False, wait: bool = True, warmup: bool = False
+    ) -> None:
         """Restarts the given modules. With kill=True, kills them instead of a normal stop. With wait=False, does
-        not wait for the stop and the start (systemd mode only)."""
+        not wait for the stop and the start (systemd mode only). With warmup=True, all cooled cameras warm up first."""
 
     @abc.abstractmethod
     def status(self, print_json: bool = False, cpu_interval: float | None = None) -> None:
@@ -631,7 +640,9 @@ class PyobsDaemonBase(abc.ABC):
         print(f"{module} doesn't answer, these are its threads, innermost call first:\n")
         print(text or "(nothing, the process is probably stuck in the kernel)")
 
-    def _request_restarts(self, modules: list[str]) -> tuple[dict[str, dict[str, Any]], list[str], list[str]]:
+    def _request_restarts(
+        self, modules: list[str], warmup: bool
+    ) -> tuple[dict[str, dict[str, Any]], list[str], list[str]]:
         """Asks running modules to restart themselves.
 
         Returns:
@@ -660,7 +671,9 @@ class PyobsDaemonBase(abc.ABC):
 
         def request(module: str) -> dict[str, Any] | None:
             try:
-                return control.request(self._control_socket(module), "restart", timeout=_RESTART_CHECK_TIMEOUT)
+                return control.request(
+                    self._control_socket(module), "restart", timeout=_RESTART_CHECK_TIMEOUT, warmup=warmup
+                )
             except (OSError, ValueError):
                 return None
 
@@ -874,7 +887,9 @@ class PidFileDaemon(PyobsDaemonBase):
         if killed:
             sys.exit(1)
 
-    def restart(self, modules: list[str] | None = None, kill: bool = False, wait: bool = True) -> None:
+    def restart(
+        self, modules: list[str] | None = None, kill: bool = False, wait: bool = True, warmup: bool = False
+    ) -> None:
         # wait is for the systemd mode: here, the start needs the old process to be gone
         if kill:
             self.kill(modules=modules)
@@ -886,7 +901,7 @@ class PidFileDaemon(PyobsDaemonBase):
         configs = self._list_configs()
         to_start = modules or [m for m in configs if not m.startswith("_")]
         to_stop = modules or [m for m in configs if self._running_pid(m) is not None]
-        restarting, _, refused = self._request_restarts(to_start)
+        restarting, _, refused = self._request_restarts(to_start, warmup)
         done = {*restarting, *refused}
         if to_stop := [m for m in to_stop if m not in done]:
             self.stop(modules=to_stop)

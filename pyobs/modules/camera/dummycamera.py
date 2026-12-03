@@ -66,6 +66,8 @@ class DummyCamera(CoolingRampMixin, BaseCamera, IWindow, IBinning, ICooling, IGa
     # _get_sources_table() diverge (division by alpha - 1), so it can't be left unset.
     _MOFFAT_ALPHA = 2.5
 
+    _cooling_survives_restart = True
+
     def __init__(
         self,
         readout_time: float = 2,
@@ -403,6 +405,14 @@ class DummyCamera(CoolingRampMixin, BaseCamera, IWindow, IBinning, ICooling, IGa
 
     async def _get_cooling_hardware(self) -> tuple[bool, float | None, int | None]:
         return self._cooling.enabled, self._cooling.set_point, self._cooling.power
+
+    def get_restart_state(self) -> dict[str, Any]:
+        # the simulated cooler, a real one just goes on
+        return {**super().get_restart_state(), "cooler": self._cooling._asdict()}
+
+    async def restore_restart_state(self, state: dict[str, Any]) -> None:
+        self._cooling = CoolingStatus(**state["cooler"])
+        await super().restore_restart_state(state)
 
     async def _get_sensor_temperature(self) -> float | None:
         return self._cooling.temperatures["CCD"]

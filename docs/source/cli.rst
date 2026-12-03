@@ -137,8 +137,9 @@ There are four basic commands:
     SIGKILL (stuck in a driver call) keeps its PID file, so that it can't be started a second time.
 
 :pyobsd restart:
-    Running modules shut down and start again in the same process, and pyobsd waits until they are ready. This can take
-    as long as the warm-up of a cooled camera. A module first checks that it would start again, also after a package
+    Running modules shut down and start again in the same process, and pyobsd waits until they are ready. Cooled cameras
+    stay cold and keep their setpoint, if their driver supports it. The others warm up first, which can take half an
+    hour. With **--warmup**, all of them do. A module first checks that it would start again, also after a package
     update. If not, e.g. because of an error in its config file, it refuses and goes on running. A **stop** during the
     restart wins. The modules keep the options they were started with, changed options of pyobsd (e.g. **--log-level**)
     need a **stop** and **start**.

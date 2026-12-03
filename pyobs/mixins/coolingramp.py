@@ -7,7 +7,7 @@ from typing import Any
 
 from pyobs.interfaces import CoolingState
 from pyobs.utils.coolingramp import CoolingRamp
-from pyobs.utils.shutdown import extend_stop_timeout
+from pyobs.utils.shutdown import close_cold, extend_stop_timeout
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +43,10 @@ class CoolingRampMixin:
 
     # Resolution of the camera's setpoint in degC, if limited (e.g. 1.0 for integer setpoints).
     _cooling_setpoint_resolution: float | None = None
+
+    # Whether the cooler keeps running while the camera is closed and opened again by a restart of the module. Then the
+    # warm-up is skipped, and the new process goes on with the old target. Only set this after a test with the camera.
+    _cooling_survives_restart = False
 
     def __init__(
         self,
@@ -82,6 +86,8 @@ class CoolingRampMixin:
 
         # (enabled, setpoint) requested last, while a ramp towards it is running
         self._cooling_target: tuple[bool, float | None] | None = None
+        # the same, but kept after the ramp
+        self._cooling_requested: tuple[bool, float] | None = None
         # last setpoint written to the hardware by this mixin
         self._cooling_commanded: float | None = None
         self._cooling_event = asyncio.Event()
@@ -129,6 +135,7 @@ class CoolingRampMixin:
         Raises:
             ValueError: If cooling could not be set (only for immediate changes).
         """
+        self._cooling_requested = (enabled, setpoint)
         immediate = not kwargs.get("ramp", True) or self._cooling_ramp.immediate
         if enabled:
             log.info("Enabling cooling with a setpoint of %.2f°C%s.", setpoint, "" if immediate else " (ramping)")
@@ -145,10 +152,26 @@ class CoolingRampMixin:
         self._cooling_target = (enabled, setpoint if enabled else None)
         self._cooling_event.set()
 
+    def get_restart_state(self) -> dict[str, Any]:
+        """Keeps the cooling target, if the camera stays cold."""
+        state: dict[str, Any] = super().get_restart_state()  # type: ignore[misc]
+        if self._cooling_survives_restart and self._cooling_requested is not None:
+            state["cooling"] = self._cooling_requested
+        return state
+
+    async def restore_restart_state(self, state: dict[str, Any]) -> None:
+        """Goes on with the cooling target from before the restart, instead of the one from the config."""
+        await super().restore_restart_state(state)  # type: ignore[misc]
+        if "cooling" in state:
+            enabled, setpoint = state["cooling"]
+            await self.set_cooling(enabled, setpoint)
+
     async def close(self) -> None:
         """Stops the ramp. Optionally warms up and switches cooling off first, within a time limit."""
         self._cooling_task.stop()
-        if self._cooling_warmup_on_close:
+        if self._cooling_survives_restart and self._cooling_warmup_on_close and close_cold():
+            log.info("Closing without warm-up, the camera stays cold during the restart.")
+        elif self._cooling_warmup_on_close:
             timeout = self._cooling_close_timeout
             if timeout is None:
                 timeout = await self._cooling_estimated_close_timeout()

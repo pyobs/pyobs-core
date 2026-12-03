@@ -171,7 +171,7 @@ class Module(Object, IModule, IConfig):
         self._quit_parent: Callable[[], None] | None = None  # set by MultiModule
 
         # restart, see request_restart()
-        self._restart_handler: Callable[[], None] | None = None
+        self._restart_handler: Callable[[bool], None] | None = None
         self._restart_state: dict[str, Any] = {}
 
         # exception types this module has opted out of logging locally (see _disable_exception_logging)
@@ -654,18 +654,21 @@ class Module(Object, IModule, IConfig):
         else:
             asyncio.get_running_loop().stop()
 
-    async def request_restart(self) -> None:
+    async def request_restart(self, warmup: bool = False) -> None:
         """Shut down this process and start it again, e.g. for a driver that can't recover otherwise. Returns when the
         shutdown begins, after a check that takes some seconds. Restarts all modules of a MultiModule.
+
+        Args:
+            warmup: Whether cooled cameras warm up first, also those that can stay cold.
 
         Raises:
             ValueError: If that's not possible, e.g. because of an error in the config file. The module goes on then.
         """
         if self._restart_handler is None:
             raise ValueError("This process can't restart itself.")
-        await asyncio.to_thread(self._restart_handler)
+        await asyncio.to_thread(self._restart_handler, warmup)
 
-    def set_restart_handler(self, handler: Callable[[], None]) -> None:
+    def set_restart_handler(self, handler: Callable[[bool], None]) -> None:
         """Sets what request_restart() calls. Used by the application."""
         self._restart_handler = handler
 
@@ -1139,7 +1142,7 @@ class MultiModule(Module):
 
         await Module.close(self)
 
-    def set_restart_handler(self, handler: Callable[[], None]) -> None:
+    def set_restart_handler(self, handler: Callable[[bool], None]) -> None:
         for mod in self._modules.values():
             mod.set_restart_handler(handler)
         super().set_restart_handler(handler)

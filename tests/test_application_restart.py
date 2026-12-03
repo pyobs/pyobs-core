@@ -21,6 +21,20 @@ import os
 import time
 from pathlib import Path
 from pyobs.modules import Module
+from pyobs.modules.camera import DummyCamera
+
+class ColdCamera(DummyCamera):
+    # somebody changes its setpoint after the first start
+    async def main(self):
+        marker = Path(__file__).with_name("marker")
+        if not marker.exists():
+            marker.touch()
+            await self.set_cooling(True, -30.0)
+        await super().main()
+
+    async def close(self):
+        await super().close()
+        await asyncio.sleep(2)
 
 class Cooled(Module):
     async def open(self):
@@ -184,3 +198,37 @@ def test_module_restarts_itself(host: Host) -> None:
 
     status = host.wait_for(lambda s: s["ready"] and (host.path / "camera.log").read_text().count("Restarting...") == 1)
     assert status["modules"][0]["state"] == "ready"
+
+
+# 30 degC at 600 degC/min take about 3 s
+COLD_CAMERA = "class: restart_modules.ColdCamera\ncooling_rate_warm: 600\ncooling_rate_cool: 600\n"
+
+
+def test_camera_stays_cold(host: Host) -> None:
+    host.start(COLD_CAMERA)
+    log = host.path / "camera.log"
+    host.wait_for(lambda s: "setpoint of -30.00" in log.read_text())
+
+    host.daemon.restart(["camera"])
+    assert "Warming up" not in log.read_text()
+    assert "the camera stays cold" in log.read_text()
+    # the old target, not the one from the config
+    assert log.read_text().rpartition("Enabling cooling with a setpoint of ")[2].startswith("-30.00")
+
+    host.daemon.restart(["camera"], warmup=True)
+    assert "Warming up" in log.read_text()
+
+
+def test_stop_after_camera_closed_cold(host: Host) -> None:
+    """Nobody would warm up the camera, so the new process has to."""
+    pid = host.start(COLD_CAMERA)["pid"]
+    log = host.path / "camera.log"
+    assert request(host.socket, "restart", timeout=30) == {"ok": True}
+    host.wait_for(lambda s: "the camera stays cold" in log.read_text())
+
+    host.daemon.stop(["camera"])
+
+    assert not psutil.pid_exists(pid)
+    after = log.read_text().partition("Restarting...")[2]
+    assert "opening it first to warm it up" in after
+    assert "Warm-up done" in after

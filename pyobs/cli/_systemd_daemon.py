@@ -225,7 +225,9 @@ class SystemdDaemon(PyobsDaemonBase):
         # SIGKILL leaves the unit "failed", but it was stopped on purpose
         self._systemctl("reset-failed", "--", *running)
 
-    def restart(self, modules: list[str] | None = None, kill: bool = False, wait: bool = True) -> None:
+    def restart(
+        self, modules: list[str] | None = None, kill: bool = False, wait: bool = True, warmup: bool = False
+    ) -> None:
         if kill:
             # kill() waits until they are gone (a few seconds at most), so the start can't cancel a stop job
             self.kill(modules=modules)
@@ -233,7 +235,7 @@ class SystemdDaemon(PyobsDaemonBase):
             return
         resolved = self._resolve(modules) if modules else self._enabled_modules()
         self._refuse_pid_mode(resolved)
-        restarting, others, refused = self._request_restarts(resolved)
+        restarting, others, refused = self._request_restarts(resolved, warmup)
         block = [] if wait else ["--no-block"]
         if modules:
             self._restart_units([self._unit(m) for m in others], block)

@@ -1,6 +1,6 @@
 # Plan: control socket and restart for modules
 
-Status: steps 1 (#1157), 2 (#1158) and 3 implemented (not released), the rest is proposed.
+Status: steps 1 (#1157), 2 (#1158), 3 (#1159) and 4 implemented (not released), the rest is proposed.
 Repos: pyobs-core, pyobs-qhyccd, pyobs-asi, pyobs-fli, pyobs-flipro, pyobs-sbig
 
 ## Summary
@@ -71,8 +71,8 @@ Why:
 
 ### Restart
 
-`Module.request_restart()` starts it, the socket command does the same. It is not part of an interface, so it cannot be
-called via comm. In a `MultiModule` it restarts the whole process. Step 4 adds the option `warmup`.
+`Module.request_restart(warmup=False)` starts it, the socket command does the same. It is not part of an interface, so it
+cannot be called via comm. In a `MultiModule` it restarts the whole process.
 
 1. Check that the config file still exists and parses, and that its class can be imported. If not, refuse, so that a typo
    does not leave a telescope without its camera. The check is the same command with `--check` in another process: after
@@ -98,8 +98,8 @@ Details:
 - **A shutdown that hangs:** the watchdog calls `os.execv` instead of `os._exit` (works from a thread, tested). A
   thread stuck in the kernel still blocks it, as it does SIGKILL.
 - **A stop during a restart wins.** If the camera was already closed cold, the stop has to wait for the new process, which
-  opens the camera and warms it up: SIGTERM is blocked before `os.execv`, stays pending (tested), and is unblocked once the
-  module is open.
+  opens the camera and warms it up: SIGTERM is blocked before `os.execv` and stays pending until the new process can
+  handle it. It then asks for up to 2 min to open the camera, until it knows how long the warm-up takes.
 - **Downgrade:** a pyobs-core without `--check` lets the check fail, so the module needs a stop and start.
 - **Uptime:** the start time of the process does not change, so `pyobsd status` takes it from the socket.
 - **Old options:** the command line is reused, so changed pyobsd options (e.g. `log_level` in `/etc/pyobs.yaml`) only
@@ -111,8 +111,8 @@ Details:
 
 - `CoolingRampMixin` gets the class attribute `_cooling_survives_restart = False`. If a driver sets it to True, `close()`
   skips the warm-up on a restart without `warmup`, and stops a running ramp.
-- The restart state is the cooling target (enabled, setpoint), also if a ramp towards it is still running. The new process
-  calls `set_cooling()` with it.
+- The restart state is what `set_cooling()` was last called with, also if the ramp is still running. The new process
+  calls `set_cooling()` with it, after `full_reset()` set the values from the config.
 - If the new process does not come up, the camera stays cold and nobody controls it, as after a crash today.
 
 | driver | on restart today | to do besides the hardware test |
@@ -137,8 +137,8 @@ FLI, FLI Pro and SBIG do that is not known.
 | `stacks <m>` | new, falls back to SIGUSR1 if the socket does not answer |
 | `stop` | PID-file mode: SIGTERM, then also `stop` via the socket, so that the watchdog starts if the event loop is blocked. systemd mode: unchanged, systemd kills the module itself after `TimeoutStopSec` |
 
-- Without a socket (module started with an older pyobs-core, or not running), `restart` does what it does today and says
-  that a cooled camera warms up first.
+- Without a socket (module started with an older pyobs-core, or not running), `restart` does what it does today. A
+  cooled camera warms up first then, and pyobsd prints how long it waits.
 - `restart` without names restarts running modules that are enabled, stops those that are disabled and starts the other
   enabled ones, like `_restart_all_no_wait()` does.
 - `systemctl restart pyobs@<m>` does not use the socket and warms up.
@@ -162,7 +162,7 @@ Each step is one PR. Steps 1 and 2 do not change how modules stop or restart.
   Tests with real processes in PID-file mode: same PID, PID file kept, broken config refused, stop during a restart,
   hanging `close()`. Check by hand on a host in systemd mode: the unit stays active, also if the shutdown takes longer than
   `TimeoutStopSec`. Done on monet (systemd 257), together with steps 1 and 2.
-- [ ] **4. Stay cold:** `_cooling_survives_restart`, `--warmup`, `DummyCamera` as first user.
+- [x] **4. Stay cold:** `_cooling_survives_restart`, `--warmup`, `DummyCamera` as first user.
 - [ ] **5. Drivers**, one PR each after the hardware test, with a release of pyobs-core before:
   - [ ] pyobs-qhyccd
   - [ ] pyobs-asi

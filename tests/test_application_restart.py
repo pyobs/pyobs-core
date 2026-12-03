@@ -47,12 +47,15 @@ class Blocking(Module):
     async def main(self):
         time.sleep(60)
 
+class Camera(Module):
+    pass
+
 class RestartsItself(Module):
     async def main(self):
         marker = Path(__file__).with_name("marker")
         if not marker.exists():
             marker.touch()
-            self.request_restart()
+            await self.request_restart()
         await super().main()
 """
 
@@ -128,13 +131,30 @@ def test_error_in_config_is_refused(host: Host, capsys) -> None:
     with pytest.raises(SystemExit):
         host.daemon.restart(["camera"])
 
-    assert "Not restarting, error in" in capsys.readouterr().out
+    assert "Not restarting: Error in" in capsys.readouterr().out
     assert host.wait_for(lambda s: s["ready"])["start_time"] == before["start_time"]
+
+
+def test_package_update(host: Host, capsys) -> None:
+    """The running process still has the old code loaded, so it must not decide whether the new code works."""
+    before = host.start("class: restart_modules.Camera\n")
+    code = host.path / "restart_modules.py"
+
+    code.write_text(MODULES + "import missing_package\n")
+    with pytest.raises(SystemExit):
+        host.daemon.restart(["camera"])
+    assert "No module named 'missing_package'" in capsys.readouterr().out
+    assert host.wait_for(lambda s: s["ready"])["start_time"] == before["start_time"]
+
+    code.write_text(MODULES + "class NewCamera(Camera):\n    pass\n")
+    host.configure("class: restart_modules.NewCamera\n")
+    host.daemon.restart(["camera"])
+    assert "Creating module from class NewCamera" in (host.path / "camera.log").read_text()
 
 
 def test_stop_during_restart_wins(host: Host) -> None:
     pid = host.start("class: restart_modules.SlowClose\n")["pid"]
-    assert request(host.socket, "restart") == {"ok": True}
+    assert request(host.socket, "restart", timeout=30) == {"ok": True}
     host.wait_for(lambda s: s["restarting"])
 
     # more time than stop_timeout, so that pyobsd doesn't kill it
@@ -150,7 +170,7 @@ def test_restart_although_shutdown_hangs(host: Host, module: str) -> None:
     started = (lambda s: s["ready"]) if module == "HangingClose" else (lambda s: s["loop_blocked"] > 1)
     before = host.start(f"class: restart_modules.{module}\n", started)
 
-    assert request(host.socket, "restart") == {"ok": True}
+    assert request(host.socket, "restart", timeout=30) == {"ok": True}
 
     after = host.wait_for(lambda s: s["start_time"] > before["start_time"])
     assert after["pid"] == before["pid"]

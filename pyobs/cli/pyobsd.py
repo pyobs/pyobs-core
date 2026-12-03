@@ -36,6 +36,9 @@ _KILL_WAIT_SECONDS = 5.0
 _CONTROL_TIMEOUT = 1.0
 _COMMAND_TIMEOUT = 5.0
 
+# how long a module may take to check whether it can restart, more than in pyobs.utils.shutdown.check_restart()
+_RESTART_CHECK_TIMEOUT = 70.0
+
 # how long "restart" waits for the new program of a module to be ready, the same as systemd for a start
 _RESTART_TIMEOUT = 120.0
 
@@ -638,6 +641,7 @@ class PyobsDaemonBase(abc.ABC):
             - modules that refuse, e.g. because of an error in the config file, and go on running
         """
         restarting, others, refused = {}, [], []
+        requested: dict[str, tuple[dict[str, Any], list[str]]] = {}
         for module, status in self._control_statuses(modules).items():
             if status is None or not status["ok"] or "start_time" not in status or status["stopping"]:
                 others.append(module)
@@ -646,20 +650,32 @@ class PyobsDaemonBase(abc.ABC):
                 command_line = psutil.Process(status["pid"]).cmdline()
             except psutil.Error:
                 command_line = []
-            args = self._pyobs_args(module)
             if self._config_file(module) not in command_line:
                 others.append(module)
                 continue
+            print(f"Restarting {module}...")
+            requested[module] = (status, command_line)
+        if not requested:
+            return restarting, others, refused
+
+        def request(module: str) -> dict[str, Any] | None:
             try:
-                reply = control.request(self._control_socket(module), "restart", timeout=_COMMAND_TIMEOUT)
+                return control.request(self._control_socket(module), "restart", timeout=_RESTART_CHECK_TIMEOUT)
             except (OSError, ValueError):
+                return None
+
+        # all at once, since each one checks for some seconds whether it can restart
+        with ThreadPoolExecutor(max_workers=len(requested)) as pool:
+            replies = list(pool.map(request, requested))
+        for (module, (status, command_line)), reply in zip(requested.items(), replies):
+            if reply is None:
                 others.append(module)
                 continue
             if not reply["ok"]:
                 print(f"{module}: {reply['error']}")
                 refused.append(module)
                 continue
-            print(f"Restarting {module}...")
+            args = self._pyobs_args(module)
             if command_line[-len(args) :] != args:
                 print(f"{module} keeps the options it was started with, stop and start it to apply those of pyobsd.")
             restarting[module] = status

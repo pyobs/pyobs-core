@@ -26,6 +26,7 @@ import json
 import logging
 import os
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -125,6 +126,30 @@ def remember_start_directory() -> None:
         pass  # deleted
 
 
+def check_restart(timeout: float = 60.0) -> None:
+    """Runs the same command with ``--check`` in another process. This one still has the old packages loaded after an
+    update, so it can't tell whether the new program would start. Blocks for some seconds.
+
+    Raises:
+        ValueError: If the new program would not start.
+    """
+    command = [*_restart_command(), "--check"]
+    try:
+        result = subprocess.run(
+            command, cwd=_start_directory, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise ValueError(f"Not restarting, the check failed: {e}") from e
+    if result.returncode != 0:
+        # the last line of a traceback has the error
+        lines = result.stderr.strip().splitlines() or [f"exit code {result.returncode}"]
+        raise ValueError(f"Not restarting: {lines[-1]}")
+
+
+def _restart_command() -> list[str]:
+    return [sys.executable, *sys.orig_argv[1:]]
+
+
 def restart_process() -> None:
     """Replaces the running program with the same command, in the same process. Only returns if that fails."""
     assert _restart_state is not None
@@ -140,7 +165,7 @@ def restart_process() -> None:
             except OSError:
                 pass  # the one of listdir() itself
         _flush_logs()
-        os.execv(sys.executable, [sys.executable, *sys.orig_argv[1:]])
+        os.execv(sys.executable, _restart_command())
     except OSError as e:
         log.error("Could not restart: %s", e)
 
@@ -290,6 +315,7 @@ __all__ = [
     "is_restarted",
     "take_restart_state",
     "remember_start_directory",
+    "check_restart",
     "restart_process",
     "extend_stop_timeout",
     "clear_stop_file",

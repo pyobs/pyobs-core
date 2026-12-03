@@ -654,16 +654,16 @@ class Module(Object, IModule, IConfig):
         else:
             asyncio.get_running_loop().stop()
 
-    def request_restart(self) -> None:
-        """Shut down this process and start it again, e.g. for a driver that can't recover otherwise. Returns at once,
-        and can be called from any thread. Restarts all modules of a MultiModule.
+    async def request_restart(self) -> None:
+        """Shut down this process and start it again, e.g. for a driver that can't recover otherwise. Returns when the
+        shutdown begins, after a check that takes some seconds. Restarts all modules of a MultiModule.
 
         Raises:
             ValueError: If that's not possible, e.g. because of an error in the config file. The module goes on then.
         """
         if self._restart_handler is None:
             raise ValueError("This process can't restart itself.")
-        self._restart_handler()
+        await asyncio.to_thread(self._restart_handler)
 
     def set_restart_handler(self, handler: Callable[[], None]) -> None:
         """Sets what request_restart() calls. Used by the application."""

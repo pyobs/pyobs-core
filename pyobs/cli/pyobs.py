@@ -91,6 +91,11 @@ class PyobsCLI(CLI):
             default=self._config.get("debug_time", None),
         )
 
+        # what a module runs before it restarts
+        self._parser.add_argument(
+            "--check", action="store_true", help="only check that the module could be created, do not run it"
+        )
+
         # version
         self._parser.add_argument("-v", "--version", action="version", version=version())
 
@@ -119,6 +124,15 @@ class PyobsCLI(CLI):
 
         # get full path of config
         self._config["config"] = os.path.abspath(self._config["config"])
+
+        if self._config["check"]:
+            from pyobs.application import check_config
+
+            try:
+                check_config(self._config["config"])
+            except ValueError as e:
+                sys.exit(str(e))
+            return
 
         # a module with a PID file always gets a control socket, next to it, where pyobsd looks for it. Absolute for the
         # same reason as the PID file, see _start_daemon

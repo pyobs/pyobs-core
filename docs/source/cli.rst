@@ -71,6 +71,10 @@ The command accepts the following optional parameters:
     Defaults to the name of the PID file with the ending **.sock**. Without a PID file and this option, there is no
     socket.
 
+:--check:
+    Only checks that the module could be created (options, config file, classes), without running it. A module does this
+    before it restarts.
+
 :--gui:
     Shows an additional GUI, which is especially useful under Windows, where a graceful exit is otherwise
     impossible.
@@ -134,9 +138,10 @@ There are four basic commands:
 
 :pyobsd restart:
     Running modules shut down and start again in the same process, and pyobsd waits until they are ready. This can take
-    as long as the warm-up of a cooled camera. A module with an error in its config file refuses and goes on running. A
-    **stop** during the restart wins. The modules keep the options they were started with, changed options of pyobsd
-    (e.g. **--log-level**) need a **stop** and **start**.
+    as long as the warm-up of a cooled camera. A module first checks that it would start again, also after a package
+    update. If not, e.g. because of an error in its config file, it refuses and goes on running. A **stop** during the
+    restart wins. The modules keep the options they were started with, changed options of pyobsd (e.g. **--log-level**)
+    need a **stop** and **start**.
     Modules that can't restart themselves (e.g. not running, not answering, or with a renamed config file) are stopped
     and started. With **--kill**, all are killed and started.
 

@@ -113,6 +113,23 @@ class InfluxLogConfig(TypedDict):
     bucket: str
 
 
+def check_config(config: str) -> None:
+    """Check that the classes of the modules in a config file can be imported, without creating them.
+
+    Raises:
+        ValueError: If not, or if the file has an error.
+    """
+    try:
+        with StringIO(pre_process_yaml(config)) as f:
+            cfg: dict[str, Any] = yaml.safe_load(f)
+        get_class_from_string(cfg["class"])
+        for module in cfg.get("modules", {}).values():
+            if isinstance(module, dict):
+                get_class_from_string(module["class"])
+    except Exception as e:
+        raise ValueError(f"Error in {config}: {type(e).__name__}: {e}") from e
+
+
 def _stderr_is_journal() -> bool:
     """Whether stderr is connected to the systemd journal.
 
@@ -492,17 +509,19 @@ class Application:
             self._loop.stop()
 
     def request_restart(self) -> None:
-        """Shut down and start again with the same command, in the same process. Can be called from any thread, also
-        while the event loop is blocked.
+        """Shut down and start again with the same command, in the same process. First checks in another process that
+        this would work, which takes some seconds, so it must not be called in the event loop.
 
         Raises:
             ValueError: If that's not possible, e.g. because of an error in the config file. The module goes on then.
         """
         if self._config is None or self._module is None or platform.system() == "Windows":
             raise ValueError("This process can't restart itself.")
+        if shutdown.current_deadline() is None:
+            shutdown.check_restart()
+        # also if it began during the check
         if shutdown.current_deadline() is not None:
             raise ValueError("Already shutting down.")
-        self._check_config(self._config)
 
         try:
             state = self._module.get_restart_state()
@@ -514,19 +533,6 @@ class Application:
         # also started here, since a blocked event loop never gets to _begin_shutdown()
         shutdown.start_watchdog(self._stop_timeout)
         self._loop.call_soon_threadsafe(self._begin_shutdown)
-
-    @staticmethod
-    def _check_config(config: str) -> None:
-        """Raise a ValueError if the module could not be created again because of an error in its config file."""
-        try:
-            with StringIO(pre_process_yaml(config)) as f:
-                cfg: dict[str, Any] = yaml.safe_load(f)
-            get_class_from_string(cfg["class"])
-            for module in cfg.get("modules", {}).values():
-                if isinstance(module, dict):
-                    get_class_from_string(module["class"])
-        except Exception as e:
-            raise ValueError(f"Not restarting, error in {config}: {type(e).__name__}: {e}") from e
 
     def _handle_pending_stop(self) -> None:
         """Let a SIGTERM that just came in still turn the restart into a stop. From now on, it ends the process."""
@@ -699,4 +705,4 @@ class GuiApplication(Application):
         self._qapp.exec()
 
 
-__all__ = ["Application", "GuiApplication"]
+__all__ = ["Application", "GuiApplication", "check_config"]

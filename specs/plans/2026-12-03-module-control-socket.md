@@ -75,7 +75,9 @@ Why:
 called via comm. In a `MultiModule` it restarts the whole process. Step 4 adds the option `warmup`.
 
 1. Check that the config file still exists and parses, and that its class can be imported. If not, refuse, so that a typo
-   does not leave a telescope without its camera.
+   does not leave a telescope without its camera. The check is the same command with `--check` in another process: after
+   a package update, the running one still has the old packages loaded. It also finds broken packages and removed
+   options, but takes some seconds.
 2. Collect what the new process needs from the modules (`Module.get_restart_state()`, e.g. the cooling target).
 3. Close the module as usual.
 4. Flush the log handlers, mark all open files above stderr as close-on-exec, and call `os.execv` with the original
@@ -98,6 +100,7 @@ Details:
 - **A stop during a restart wins.** If the camera was already closed cold, the stop has to wait for the new process, which
   opens the camera and warms it up: SIGTERM is blocked before `os.execv`, stays pending (tested), and is unblocked once the
   module is open.
+- **Downgrade:** a pyobs-core without `--check` lets the check fail, so the module needs a stop and start.
 - **Uptime:** the start time of the process does not change, so `pyobsd status` takes it from the socket.
 - **Old options:** the command line is reused, so changed pyobsd options (e.g. `log_level` in `/etc/pyobs.yaml`) only
   apply after a stop and start. `pyobsd restart` compares and warns. If the config file was renamed (module enabled or
@@ -143,8 +146,9 @@ FLI, FLI Pro and SBIG do that is not known.
 ### pyobs-web-admin
 
 Not part of this plan, but affected: in systemd mode it calls `pyobsd`, so its restart button keeps cameras cold as soon
-as pyobs-core is updated. In PID-file mode it has its own code and still warms up. Its own plan should settle both, plus
-status, log level and stacks in the web interface.
+as pyobs-core is updated. It waits up to 30 s for `pyobsd`, so if the check takes longer (slow host), it shows an error
+although the module restarts. In PID-file mode it has its own code and still warms up. Its own plan should settle both,
+plus status, log level and stacks in the web interface.
 
 ## Steps
 

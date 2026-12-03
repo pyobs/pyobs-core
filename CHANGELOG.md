@@ -26,8 +26,9 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ### Changed
 
-- `pyobsd restart` restarts running modules in the same process, so the PID and the systemd unit stay. A module with an
-  error in its config file now refuses and goes on running. Changed options of pyobsd need a stop and start.
+- `pyobsd restart` restarts running modules in the same process, so the PID and the systemd unit stay. A module that
+  would not start again, e.g. because of an error in its config file or a broken package update, now refuses and goes on
+  running. It checks that with the new option `pyobs --check`. Changed options of pyobsd need a stop and start.
 
 ## [2.36.0] - 2026-12-02
 

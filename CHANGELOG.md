@@ -32,6 +32,23 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
   would not start again, e.g. because of an error in its config file or a broken package update, now refuses and goes on
   running. It checks that with the new option `pyobs --check`. Changed options of pyobsd need a stop and start.
 
+## [2.36.1] - 2026-12-02
+
+### Changed
+
+- A missing package from the `full` extra now ends in a hint ("needs pyobs-core[full]") instead of a bare
+  `ModuleNotFoundError` (#1111).
+
+### Fixed
+
+- `XmppComm`: a module keeps its capabilities and event features after a reconnect (#1115), a failing reconnect is logged
+  and retried up to 5 times before the module quits (#1154), and events that are no longer subscribed are no longer
+  advertised (#1153).
+- `WeatherAwareMixin`: a missing or too old weather state only counts as bad weather after 3 checks in a row, so a
+  telescope is no longer parked right after the start of its module (#1005).
+- The schemas of `GoodWeatherEvent` and `TaskStartedEvent` include `eta`. Types that can't be resolved for a schema are
+  now logged (#1136).
+
 ## [2.36.0] - 2026-12-02
 
 ### Added

@@ -22,6 +22,7 @@ A restart (:func:`mark_restarting`) is a shutdown that ends with the same comman
 
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import os
@@ -278,8 +279,12 @@ def start_watchdog(stop_timeout: float, grace: float = WATCHDOG_GRACE_SECONDS, i
     if _watchdog is not None:
         return
     default_deadline = time.time() + stop_timeout
+    # threads start with an empty context, so pass ours on: it has the module name for the log
     _watchdog = threading.Thread(
-        target=_watch, args=(default_deadline, grace, interval), name="pyobs-shutdown-watchdog", daemon=True
+        target=contextvars.copy_context().run,
+        args=(_watch, default_deadline, grace, interval),
+        name="pyobs-shutdown-watchdog",
+        daemon=True,
     )
     _watchdog.start()
 

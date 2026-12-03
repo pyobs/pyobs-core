@@ -9,6 +9,8 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+## [2.37.2] - 2026-12-03
+
 ### Fixed
 
 - `pyobsd stop` no longer makes the module log "Could not write stop file", and can't undo a camera's request for more

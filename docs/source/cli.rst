@@ -66,6 +66,11 @@ The command accepts the following optional parameters:
     module ends itself, so it does not hang even if nobody sends SIGKILL. Further signals during the shutdown are
     ignored. :program:`pyobsd` passes its own **--stop-timeout** here.
 
+:--control-socket <file>:
+    A Unix socket on which the module answers :program:`pyobsd`. Only the user and group of the module have access.
+    Defaults to the name of the PID file with the ending **.sock**. Without a PID file and this option, there is no
+    socket.
+
 :--gui:
     Shows an additional GUI, which is especially useful under Windows, where a graceful exit is otherwise
     impossible.
@@ -138,6 +143,9 @@ There are four basic commands:
     for more time). With **--json**, a stopping module keeps ``"running": true``, since its process is still alive,
     and the ``"state"`` field tells it apart. Every module also has ``"mode"`` (**pid** or **systemd**) and
     ``"enabled"`` (its config file doesn't start with an underscore).
+    A running module is also asked for its own status. If it has an error, is not connected to the server, or its event
+    loop is blocked, that is shown behind it. With **--json**, the whole answer is in ``"control"``, which is ``null`` if
+    the module can't be asked (e.g. started with an older pyobs-core, or no access to its socket).
 
 :pyobsd setup:
     Sets up the host, see :ref:`cli-pyobsd-setup`.

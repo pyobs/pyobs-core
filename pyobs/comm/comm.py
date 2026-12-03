@@ -291,6 +291,11 @@ class Comm:
         raise NotImplementedError
 
     @property
+    def connected(self) -> bool | None:
+        """Whether there is a connection to the server, None if this comm has no server."""
+        return None
+
+    @property
     def clients(self) -> list[str]:
         """Returns list of currently connected clients.
 

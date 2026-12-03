@@ -111,7 +111,9 @@ async def test_disco_info_has_capabilities_after_reconnect() -> None:
     ):
         with patch.object(comm, "_reconnect", new=AsyncMock()):
             comm._disconnected(None, client=old_xmpp)
+        assert comm.connected is False
         await comm._connect()
+        assert comm.connected is True
 
     info = await comm._get_disco_info(None, None, None, None)
     ns = f"urn:pyobs:capabilities:{ICooling.__name__}:{ICooling.version}"

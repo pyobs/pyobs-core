@@ -98,6 +98,22 @@ def test_pyobs_pid_file_in_pid_mode(monkeypatch, mocker) -> None:
     start_daemon.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    "args,expected",
+    [
+        ([], None),
+        (["--pid-file", "run/module.pid"], "run/module.sock"),
+        (["--pid-file", "run/module.pid", "--control-socket", "other.sock"], "other.sock"),
+    ],
+)
+def test_pyobs_control_socket(monkeypatch, mocker, tmp_path, args, expected) -> None:
+    """By default next to the PID file, where pyobsd looks for it, e.g. for modules started by pyobs-web-admin."""
+    monkeypatch.chdir(tmp_path)
+    start_daemon, application = run_pyobs(monkeypatch, mocker, *args)
+    used = start_daemon if start_daemon.called else application
+    assert used.call_args.kwargs["control_socket"] == (str(tmp_path / expected) if expected else None)
+
+
 def test_pyobs_pid_file_refused_in_systemd_mode(monkeypatch, mocker, tmp_path) -> None:
     use_config(monkeypatch, tmp_path, "pyobsd:\n  mode: systemd\n")
     with pytest.raises(SystemExit) as exc:

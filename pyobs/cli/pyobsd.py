@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 try:
@@ -21,6 +22,7 @@ except ModuleNotFoundError as e:
     exit_if_missing_extra(e, "pyobsd")
     raise
 
+from pyobs.utils import control
 from pyobs.utils.shutdown import read_stop_deadline, stop_file_for
 
 from ._cli import CLI, PYOBSD_MODE_ENV, PYOBSD_MODES, pyobsd_mode
@@ -29,6 +31,12 @@ log = logging.getLogger("pyobs")
 
 # how long "stop --kill" waits for a killed module to be gone
 _KILL_WAIT_SECONDS = 5.0
+
+# how long a module may take to answer on its control socket
+_CONTROL_TIMEOUT = 1.0
+
+# "status" mentions an event loop that has been blocked for longer than this
+_LOOP_BLOCKED_SECONDS = 3.0
 
 
 class PyobsDaemonCLI(CLI):
@@ -363,6 +371,47 @@ class PyobsDaemonBase(abc.ABC):
     def _log_file(self, module: str) -> str:
         return os.path.join(self._log_path, self._strip_disabled(module) + ".log")
 
+    def _control_socket(self, module: str) -> str:
+        """The socket on which a running module answers (see pyobs.utils.control)."""
+        return os.path.join(self._run_path, self._strip_disabled(module) + control.SOCKET_SUFFIX)
+
+    def _control_status(self, module: str) -> dict[str, Any] | None:
+        """What a running module says about itself. None if it can't be asked (e.g. started with an older pyobs-core,
+        or no access), {"ok": False, ...} if it doesn't answer."""
+        try:
+            return control.request(self._control_socket(module), "status", timeout=_CONTROL_TIMEOUT)
+        except TimeoutError:
+            return {"ok": False, "error": "no answer"}
+        except (OSError, ValueError):
+            return None
+
+    def _control_statuses(self, modules: list[str]) -> dict[str, dict[str, Any] | None]:
+        """_control_status() for several modules at once, so that modules that don't answer add up to one timeout."""
+        if not modules:
+            return {}
+        with ThreadPoolExecutor(max_workers=len(modules)) as pool:
+            return dict(zip(modules, pool.map(self._control_status, modules)))
+
+    def _fmt_control_status(self, status: dict[str, Any] | None, stopping: bool = False) -> str:
+        """What is worth a remark in the status table: errors, a blocked event loop, no connection."""
+        if status is None:
+            return ""
+        remarks = []
+        if not status["ok"]:
+            remarks.append(status["error"])
+        elif status["loop_blocked"] > _LOOP_BLOCKED_SECONDS:
+            remarks.append(f"event loop blocked for {self._fmt_wait(status['loop_blocked'])}")
+        elif not stopping:
+            for module in status["modules"]:
+                remark = ""
+                if module["state"] != "ready":
+                    remark = module["state"] + (f": {module['error']}" if module["error"] else "")
+                elif module["connected"] is False:
+                    remark = "not connected"
+                if remark:
+                    remarks.append(f"{module['name']} {remark}" if len(status["modules"]) > 1 else remark)
+        return f"  ({', '.join(remarks)})" if remarks else ""
+
     def _list_configs(self) -> list[str]:
         """Return sorted module names from *.yaml files, excluding *.shared.yaml."""
         paths = sorted(glob.glob(os.path.join(self._config_path, "*.yaml")))
@@ -454,6 +503,8 @@ class PyobsDaemonBase(abc.ABC):
             # the module ends itself if its shutdown takes longer than this (or what it asked for)
             "--stop-timeout",
             str(self._stop_timeout),
+            "--control-socket",
+            self._control_socket(module),
             self._config_file(module),
         ]
         if self._file_log:
@@ -667,6 +718,7 @@ class PidFileDaemon(PyobsDaemonBase):
 
         # a running module with a stop file is shutting down (see pyobs.utils.shutdown)
         deadlines = {module: self._stop_deadline(module) for module in pids}
+        controls = self._control_statuses(list(pids))
         now = time.time()
 
         if print_json:
@@ -687,6 +739,7 @@ class PidFileDaemon(PyobsDaemonBase):
                         "stop_deadline": deadline,
                         "pid": pid,
                         "cpu": cpu_by_pid.get(pid),
+                        "control": controls[module],
                         **info,
                     }
                 else:
@@ -712,7 +765,7 @@ class PidFileDaemon(PyobsDaemonBase):
                         f"{self._fmt_uptime(info['uptime']):>12}  "
                         f"{cpu_str}  "
                         f"{info['rss_mb']:>6.1f} MB"
-                        f"{wait}"
+                        f"{wait}{self._fmt_control_status(controls[module], stopping=deadline is not None)}"
                     )
                 else:
                     print(f"{module:<30}  {'stopped':<8}")
@@ -801,6 +854,13 @@ class PidFileDaemon(PyobsDaemonBase):
             os.kill(pid, signal.SIGTERM)
         except OSError:
             return None
+
+        # a module with a blocked event loop doesn't react to SIGTERM, but via its socket it at least ends itself
+        # after its stop timeout, also if nobody waits here to send SIGKILL
+        try:
+            control.request(self._control_socket(module), "stop", timeout=_CONTROL_TIMEOUT)
+        except (OSError, ValueError):
+            pass
         return pid
 
     def _wait_stopped(self, stopping: dict[str, int]) -> None:

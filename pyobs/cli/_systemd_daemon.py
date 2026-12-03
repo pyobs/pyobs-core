@@ -325,6 +325,9 @@ class SystemdDaemon(PyobsDaemonBase):
             if entry.get("running"):
                 entry["cpu"] = cpu_by_pid.get(entry["pid"])
                 entry.update(self._process_info(entry["pid"]))
+        controls = self._control_statuses([m for m, e in entries.items() if e.get("running")])
+        for module, control_status in controls.items():
+            entries[module]["control"] = control_status
 
         if print_json:
             print(json.dumps(entries))
@@ -349,6 +352,7 @@ class SystemdDaemon(PyobsDaemonBase):
                 extra += f"  (up to {self._fmt_wait(deadline - now)})"
             if e.get("restarts"):
                 extra += f"  ({e['restarts']} restarts)"
+            extra += self._fmt_control_status(e["control"], stopping=e["state"] == "stopping")
             print(
                 f"{module:<30}  {state:<8}  {self._fmt_uptime(e['uptime']):>12}  {cpu_str}  {e['rss_mb']:>6.1f} MB"
                 f"{extra}"

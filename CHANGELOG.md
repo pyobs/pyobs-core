@@ -16,6 +16,10 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
   `pyobsd status` shows errors, a blocked event loop and a lost connection (with `--json` in the new field `control`).
   In PID-file mode, `pyobsd stop` also ends a module with a blocked event loop if nobody waits to kill it. New option
   `pyobs --control-socket`. Step 1 of `specs/plans/2026-12-03-module-control-socket.md`.
+- `pyobsd log-level <module> <level>`: changes the log level of a running module, also for a single logger
+  (`--logger`), and back after 30 minutes (`--minutes`).
+- `pyobsd stacks <module>`: shows where every thread and asyncio task of a running module is, also if its event loop is
+  blocked or a C library keeps all of Python from running. Step 2 of the same plan.
 - `Comm.connected`: whether there is a connection to the server.
 
 ## [2.36.0] - 2026-12-02

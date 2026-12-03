@@ -22,9 +22,11 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 SOCKET_SUFFIX = ".sock"
+STACKS_SUFFIX = ".stacks"
 
-# longest request, and how long a client may take to send it
+# longest request and reply, and how long a client may take to send its request
 _MAX_REQUEST = 65536
+_MAX_REPLY = 16 * 1024 * 1024
 _CLIENT_TIMEOUT = 5.0
 
 # gets the request and the user ID of the client (None if unknown), returns the fields of the reply
@@ -93,7 +95,7 @@ class ControlServer:
         with connection:
             try:
                 connection.settimeout(_CLIENT_TIMEOUT)
-                line = _read_line(connection)
+                line = _read_line(connection, _MAX_REQUEST)
                 if not line:
                     return  # e.g. another process checking whether the socket is in use
                 try:
@@ -119,20 +121,39 @@ def request(path: str, command: str, timeout: float = 1.0, **options: Any) -> di
         sock.settimeout(timeout)
         sock.connect(path)
         sock.sendall(json.dumps({"command": command, **options}).encode() + b"\n")
-        reply = json.loads(_read_line(sock))
+        reply = json.loads(_read_line(sock, _MAX_REPLY))
     if not isinstance(reply, dict):
         raise ValueError("Reply must be a JSON object.")
     return reply
 
 
-def _read_line(sock: socket.socket) -> bytes:
+def server_pid(path: str) -> int:
+    """Process ID of the server behind a control socket. The kernel answers this, so also if the server hangs.
+
+    Raises:
+        OSError: If there is no such socket, nobody listens, or access is denied, and on systems other than Linux.
+    """
+    if not hasattr(socket, "SO_PEERCRED"):
+        raise OSError("only possible on Linux")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(1.0)
+        sock.connect(path)
+        return _peer(sock)[0]
+
+
+def stacks_file_for(path: str) -> str:
+    """Where the process behind a control socket writes its stacks on SIGUSR1."""
+    return os.path.splitext(path)[0] + STACKS_SUFFIX
+
+
+def _read_line(sock: socket.socket, max_length: int) -> bytes:
     data = b""
     while not data.endswith(b"\n"):
-        chunk = sock.recv(4096)
+        chunk = sock.recv(65536)
         if not chunk:
             break
         data += chunk
-        if len(data) > _MAX_REQUEST:
+        if len(data) > max_length:
             raise OSError("Message too long.")
     return data
 
@@ -162,8 +183,14 @@ def _peer_uid(connection: socket.socket) -> int | None:
     """User ID of the process at the other end, None where the system doesn't tell (only Linux does it this way)."""
     if not hasattr(socket, "SO_PEERCRED"):
         return None
-    _, uid, _ = struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
-    return int(uid)
+    return _peer(connection)[1]
 
 
-__all__ = ["SOCKET_SUFFIX", "ControlServer", "request"]
+def _peer(connection: socket.socket) -> tuple[int, int]:
+    """Process and user ID of the process at the other end."""
+    credentials = connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+    pid, uid, _ = struct.unpack("3i", credentials)
+    return pid, uid
+
+
+__all__ = ["SOCKET_SUFFIX", "ControlServer", "request", "server_pid", "stacks_file_for"]

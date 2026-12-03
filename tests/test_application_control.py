@@ -13,11 +13,32 @@ from typing import Any
 
 import pytest
 
+from pyobs.cli import pyobsd
+from pyobs.cli.pyobsd import PidFileDaemon
 from pyobs.utils.control import request
 
 MODULES = """
+import asyncio
+import ctypes
+import os
 import time
 from pyobs.modules import Module
+
+async def wait_for_weather(password):
+    await asyncio.sleep(60)
+
+class Waiting(Module):
+    async def open(self):
+        await super().open()
+        self.task = asyncio.create_task(self.observe(), name="observe")
+
+    async def observe(self):
+        await wait_for_weather("secret")
+
+class HoldingGil(Module):
+    async def main(self):
+        await asyncio.sleep(2)
+        ctypes.PyDLL(None).read(os.pipe()[0], ctypes.create_string_buffer(1), 1)
 
 class Blocking(Module):
     async def main(self):
@@ -99,6 +120,74 @@ def test_blocked_event_loop(start: Start) -> None:
 
     assert request(path, "stop") == {"ok": True}
     assert process.wait(timeout=10) == 1
+
+
+def daemon(path: str) -> PidFileDaemon:
+    """pyobsd with the directory of the socket as run path."""
+    return PidFileDaemon(os.path.dirname(path), os.path.dirname(path), os.path.dirname(path))
+
+
+def test_stacks(start: Start, capsys) -> None:
+    process, path = start("class: control_modules.Waiting\n")
+    wait_for(path, ready)
+
+    daemon(path).stacks("camera")
+
+    out = capsys.readouterr().out
+    assert out.startswith("thread MainThread\n")
+    # the whole chain of coroutines, not only the first one
+    task = out.partition("task observe\n")[2].partition("\n\n")[0].splitlines()
+    assert [line.split()[-1] for line in task] == ["Waiting.observe", "wait_for_weather", "sleep"]
+    assert "secret" not in out
+
+    request(path, "stop")
+    process.wait(timeout=10)
+    assert not os.path.exists(path.replace(".sock", ".stacks"))
+
+
+def test_stacks_of_blocked_event_loop(start: Start, capsys) -> None:
+    _, path = start("class: control_modules.Blocking\n")
+    wait_for(path, lambda status: status["loop_blocked"] > 1)
+
+    daemon(path).stacks("camera")
+
+    main_thread = capsys.readouterr().out.partition("\n\n")[0]
+    assert main_thread.endswith("Blocking.main")
+
+
+def test_stacks_while_c_library_holds_gil(start: Start, capsys, monkeypatch) -> None:
+    """No Python code runs, so the socket doesn't answer either."""
+    process, path = start("class: control_modules.HoldingGil\n")
+    wait_for(path, ready)
+    time.sleep(3)
+    monkeypatch.setattr(pyobsd, "_COMMAND_TIMEOUT", 0.5)
+
+    daemon(path).stacks("camera")
+
+    out = capsys.readouterr().out
+    assert "camera doesn't answer" in out
+    assert "in main" in out
+    # the signal didn't end the blocking call, or main() would return and the module stop
+    time.sleep(1)
+    assert process.poll() is None
+
+
+def test_log_level(start: Start, capsys) -> None:
+    _, path = start("class: pyobs.modules.Module\n")
+    wait_for(path, ready)
+
+    daemon(path).log_level("camera", "debug", logger="pyobs", minutes=5)
+    assert "Log level of pyobs in camera is debug for 5 min." in capsys.readouterr().out
+
+    with pytest.raises(SystemExit):
+        daemon(path).log_level("camera", "debug", logger="pybos")
+    assert "Unknown logger 'pybos'" in capsys.readouterr().out
+
+
+def test_module_not_running(tmp_path: Path, capsys) -> None:
+    with pytest.raises(SystemExit):
+        daemon(str(tmp_path / "camera.sock")).stacks("camera")
+    assert "camera is not running" in capsys.readouterr().out
 
 
 def test_runs_without_socket(start: Start) -> None:

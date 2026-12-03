@@ -22,7 +22,7 @@ except ModuleNotFoundError as e:
     exit_if_missing_extra(e, "pyobsd")
     raise
 
-from pyobs.utils import control
+from pyobs.utils import control, diagnostics
 from pyobs.utils.shutdown import read_stop_deadline, stop_file_for
 
 from ._cli import CLI, PYOBSD_MODE_ENV, PYOBSD_MODES, pyobsd_mode
@@ -32,8 +32,9 @@ log = logging.getLogger("pyobs")
 # how long "stop --kill" waits for a killed module to be gone
 _KILL_WAIT_SECONDS = 5.0
 
-# how long a module may take to answer on its control socket
+# how long a module may take to answer on its control socket: for status, and for a command to a single module
 _CONTROL_TIMEOUT = 1.0
+_COMMAND_TIMEOUT = 5.0
 
 # "status" mentions an event loop that has been blocked for longer than this
 _LOOP_BLOCKED_SECONDS = 3.0
@@ -112,7 +113,9 @@ class PyobsDaemonCLI(CLI):
 
         # commands
         # metavar lists the commands for users, without the internal "exec"
-        sp = self._parser.add_subparsers(dest="command", metavar="{start,stop,restart,status,list,logs,setup}")
+        sp = self._parser.add_subparsers(
+            dest="command", metavar="{start,stop,restart,status,list,logs,log-level,stacks,setup}"
+        )
         start_parser = sp.add_parser("start", help="start modules")
         start_parser.add_argument("modules", type=str, nargs="*")
         start_parser.add_argument(
@@ -153,6 +156,18 @@ class PyobsDaemonCLI(CLI):
         sp.add_parser("list", help="list of modules")
         sp.add_parser("logs", help="show/follow module logs via journalctl").add_argument(
             "args", nargs=argparse.REMAINDER, help="[module] [journalctl arguments...]"
+        )
+        level_parser = sp.add_parser("log-level", help="change the log level of a running module for a while")
+        level_parser.add_argument("module", type=str)
+        level_parser.add_argument("level", choices=diagnostics.LOG_LEVELS)
+        level_parser.add_argument(
+            "--logger", default="", help="only for this logger, e.g. the package of a driver (default: all)"
+        )
+        level_parser.add_argument(
+            "--minutes", type=float, default=30.0, help="when to go back to the old level (default: 30)"
+        )
+        sp.add_parser("stacks", help="show where a running module is, e.g. one that hangs").add_argument(
+            "module", type=str
         )
         self._add_setup_parser(sp)
         # internal: what the systemd unit runs, replaces pyobsd with "pyobs" for the module, in the foreground
@@ -257,6 +272,12 @@ class PyobsDaemonCLI(CLI):
                 daemon.list_modules()
             case "logs":
                 daemon.logs(self._config["args"])
+            case "log-level":
+                daemon.log_level(
+                    self._config["module"], self._config["level"], self._config["logger"], self._config["minutes"]
+                )
+            case "stacks":
+                daemon.stacks(self._config["module"])
             case "exec":
                 daemon.exec_module(self._config["module"])
 
@@ -539,6 +560,67 @@ class PyobsDaemonBase(abc.ABC):
             print(f"[DEBUG] Executing: {' '.join(cmd)}")
         sys.stdout.flush()
         os.execv(self._pyobs_exec, cmd)
+
+    def _control_request(self, module: str, command: str, **options: Any) -> dict[str, Any]:
+        """Sends a command to a running module, exits if that is not possible or the module refuses.
+
+        Raises:
+            TimeoutError: If the module doesn't answer.
+        """
+        try:
+            reply = control.request(self._control_socket(module), command, timeout=_COMMAND_TIMEOUT, **options)
+        except TimeoutError:
+            raise
+        except PermissionError:
+            self._error(f"No access to the control socket of {module}, run this as its user or as root.")
+            raise
+        except (OSError, ValueError):
+            self._error(f"{module} is not running, or has no control socket (started with an older pyobs-core).")
+            raise
+        if not reply["ok"]:
+            self._error(reply["error"])
+        return reply
+
+    def log_level(self, module: str, level: str, logger: str = "", minutes: float = 30.0) -> None:
+        """Changes the log level of a running module for a while."""
+        try:
+            self._control_request(module, "log_level", level=level, logger=logger, minutes=minutes)
+        except TimeoutError:
+            self._error(f"{module} doesn't answer.")
+        print(f"Log level of {logger or 'all loggers'} in {module} is {level} for {minutes:g} min.")
+
+    def stacks(self, module: str) -> None:
+        """Prints where every thread and task of a running module is."""
+        try:
+            reply = self._control_request(module, "stacks")
+        except TimeoutError:
+            self._stacks_by_signal(module)
+            return
+        for kind in ("thread", "task"):
+            for entry in reply[kind + "s"]:
+                print(f"{kind} {entry['name']}")
+                for call in entry["stack"]:
+                    print(f"  {call}")
+                print()
+
+    def _stacks_by_signal(self, module: str) -> None:
+        """Prints the threads of a module that doesn't answer, because a C library keeps Python from running."""
+        path = control.stacks_file_for(self._control_socket(module))
+        try:
+            pid = control.server_pid(self._control_socket(module))
+            if not diagnostics.catches_signal(pid, signal.SIGUSR1):
+                self._error(f"{module} doesn't answer.")
+            with open(path) as f:
+                f.seek(0, os.SEEK_END)
+                os.kill(pid, signal.SIGUSR1)
+                # written by the signal handler, so it's there almost at once
+                time.sleep(1)
+                text = f.read()
+        except OSError as e:
+            self._error(f"{module} doesn't answer, and its threads can't be shown: {e}")
+            return
+        print(f"{module} doesn't answer, these are its threads, innermost call first:\n")
+        print(text or "(nothing, the process is probably stuck in the kernel)")
 
     def list_modules(self) -> None:
         print("\n".join(self._list_configs()))

@@ -273,6 +273,21 @@ def test_restart_all_no_wait(systemctl, tmp_path) -> None:
     ]
 
 
+def test_restart_by_the_modules_themselves(systemctl, tmp_path, mocker) -> None:
+    """systemd only has to do what the modules can't: the camera restarts itself, the dome refuses."""
+    daemon = make_daemon(tmp_path, ["camera.yaml", "dome.yaml", "telescope.yaml"])
+    for name in ("camera", "dome", "telescope"):
+        systemctl.unit(name, "active", 123)
+    mocker.patch.object(SystemdDaemon, "_request_restarts", return_value=({"camera": {}}, ["telescope"], ["dome"]))
+    wait = mocker.patch.object(SystemdDaemon, "_wait_restarted", return_value=[])
+
+    with pytest.raises(SystemExit):
+        daemon.restart()
+
+    assert systemctl.verbs() == [["restart", "--", "pyobs@telescope.service"]]
+    wait.assert_called_once_with({"camera": {}})
+
+
 def test_restart_kill_no_wait(systemctl, tmp_path) -> None:
     """The kill still waits until the module is gone (a few seconds), only the start doesn't wait."""
     daemon = make_daemon(tmp_path, ["camera.yaml"])

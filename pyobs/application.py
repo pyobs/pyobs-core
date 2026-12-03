@@ -136,6 +136,9 @@ class Application:
     # versions of the loaded pyobs packages, known once the module is created
     _packages: dict[str, str] = {}
 
+    # what the modules wanted to keep, if this process was restarted
+    _restart_state: dict[str, Any] = {}
+
     def __init__(
         self,
         config: str | None = None,
@@ -187,6 +190,8 @@ class Application:
         self._log_levels = diagnostics.TemporaryLogLevels()
         self._stop_timeout = float(stop_timeout)
         self._stopping = False
+        self._start_time = time.time()
+        self._restart_state = shutdown.take_restart_state()
         # set once module.startup() has returned, see _signal_handler()
         self._started = False
         # set if a step of _main() raised, makes run() return 1
@@ -428,12 +433,19 @@ class Application:
             log.warning("Event loop reported as stopped before task cancellation finished.")
 
         # finished
+        if shutdown.is_restarting():
+            self._handle_pending_stop()
         if control_server is not None:
             control_server.close()
             with contextlib.suppress(OSError):
                 os.remove(control.stacks_file_for(str(self._control_socket)))
         log.info("Closing loop...")
         self._loop.close()
+
+        if shutdown.is_restarting():
+            log.info("Restarting...")
+            shutdown.restart_process()
+            self._failed = True
 
         # shutdown is done, so a deadline from extend_stop_timeout() no longer applies
         shutdown.clear_stop_file()
@@ -446,19 +458,23 @@ class Application:
         # only the first signal starts the shutdown. The handlers stay installed, since removing them would
         # restore the default action, and a second SIGTERM (e.g. "pyobsd stop" run again) would then kill the
         # module in the middle of its shutdown (e.g. while a camera warms up)
-        if self._stopping:
+        if self._stopping and not shutdown.is_restarting():
             log.info("Got signal: %s, already shutting down.", sig)
             return
-        self._begin_stop()
+
+        # let pyobsd/web-admin show the module as "stopping" until it is gone. If it is shutting down for a restart,
+        # it now stops instead
+        shutdown.mark_stopping()
+        self._begin_shutdown()
         log.info("Got signal: %s, shutting down.", sig)
 
-    def _begin_stop(self) -> None:
-        """Start the shutdown."""
+    def _begin_shutdown(self) -> None:
+        """Start the shutdown, for a stop or a restart."""
+        if self._stopping:
+            return
         self._stopping = True
 
-        # let pyobsd/web-admin show the module as "stopping" until it is gone, and end the process if that
-        # takes too long, also when nobody waits to send SIGKILL
-        shutdown.mark_stopping()
+        # end the process if the shutdown takes too long, also when nobody waits to send SIGKILL
         shutdown.start_watchdog(self._stop_timeout)
 
         if self._module is not None:
@@ -474,6 +490,49 @@ class Application:
             # otherwise have called loop.stop() itself (module.py); mirror that here too.
             self._main_task.cancel()
             self._loop.stop()
+
+    def request_restart(self) -> None:
+        """Shut down and start again with the same command, in the same process. Can be called from any thread, also
+        while the event loop is blocked.
+
+        Raises:
+            ValueError: If that's not possible, e.g. because of an error in the config file. The module goes on then.
+        """
+        if self._config is None or self._module is None or platform.system() == "Windows":
+            raise ValueError("This process can't restart itself.")
+        if shutdown.current_deadline() is not None:
+            raise ValueError("Already shutting down.")
+        self._check_config(self._config)
+
+        try:
+            state = self._module.get_restart_state()
+        except Exception:
+            log.exception("Could not get the state to keep over the restart.")
+            state = {}
+        log.info("Shutting down for a restart.")
+        shutdown.mark_restarting(state)
+        # also started here, since a blocked event loop never gets to _begin_shutdown()
+        shutdown.start_watchdog(self._stop_timeout)
+        self._loop.call_soon_threadsafe(self._begin_shutdown)
+
+    @staticmethod
+    def _check_config(config: str) -> None:
+        """Raise a ValueError if the module could not be created again because of an error in its config file."""
+        try:
+            with StringIO(pre_process_yaml(config)) as f:
+                cfg: dict[str, Any] = yaml.safe_load(f)
+            get_class_from_string(cfg["class"])
+            for module in cfg.get("modules", {}).values():
+                if isinstance(module, dict):
+                    get_class_from_string(module["class"])
+        except Exception as e:
+            raise ValueError(f"Not restarting, error in {config}: {type(e).__name__}: {e}") from e
+
+    def _handle_pending_stop(self) -> None:
+        """Let a SIGTERM that just came in still turn the restart into a stop. From now on, it ends the process."""
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        with contextlib.suppress(RuntimeError):
+            self._loop.run_until_complete(asyncio.sleep(0))
 
     def _start_control_server(self) -> control.ControlServer | None:
         """Start answering on the control socket, if there should be one. The module also runs without it."""
@@ -508,17 +567,25 @@ class Application:
                 return {
                     "pid": os.getpid(),
                     "packages": self._packages,
-                    "stopping": self._stopping,
+                    "start_time": self._start_time,
+                    "ready": self._started and not self._stopping,
+                    "stopping": self._stopping and not shutdown.is_restarting(),
+                    "restarting": shutdown.is_restarting(),
                     "stop_deadline": shutdown.current_deadline(),
                     "loop_blocked": self._loop_blocked(),
                     "modules": self._module.control_status() if self._module is not None else [],
                 }
             case "stop":
-                # the watchdog must also end a process whose event loop never gets to _begin_stop()
-                if not self._stopping:
+                # the watchdog must also end a process whose event loop never gets to _begin_shutdown()
+                if not self._stopping or shutdown.is_restarting():
+                    log.info("Got stop command from user ID %s, shutting down.", uid)
                     shutdown.mark_stopping()
                     shutdown.start_watchdog(self._stop_timeout)
-                self._loop.call_soon_threadsafe(self._stop_by_control, uid)
+                    self._loop.call_soon_threadsafe(self._begin_shutdown)
+                return {}
+            case "restart":
+                log.info("Got restart command from user ID %s.", uid)
+                self.request_restart()
                 return {}
             case "log_level":
                 level, logger, minutes = request["level"], request.get("logger", ""), request.get("minutes", 30)
@@ -531,12 +598,6 @@ class Application:
                 return diagnostics.stacks(self._loop)
             case command:
                 raise ValueError(f"Unknown command: {command!r}")
-
-    def _stop_by_control(self, uid: int | None) -> None:
-        """React to "stop" from the control socket. pyobsd sends it in addition to SIGTERM, so it often comes second."""
-        if not self._stopping:
-            log.info("Got stop command from user ID %s, shutting down.", uid)
-            self._begin_stop()
 
     async def _main(self) -> None:
         """Actually run the application."""
@@ -578,6 +639,8 @@ class Application:
             except Exception:
                 log.warning("Could not determine loaded pyobs package versions, continuing anyway.", exc_info=True)
 
+            self._module.set_restart_handler(self.request_restart)
+            self._module.set_restart_state(self._restart_state)
             await self._module.startup()
             self._started = True
             log.info("Started successfully.")

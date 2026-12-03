@@ -36,6 +36,9 @@ _KILL_WAIT_SECONDS = 5.0
 _CONTROL_TIMEOUT = 1.0
 _COMMAND_TIMEOUT = 5.0
 
+# how long "restart" waits for the new program of a module to be ready, the same as systemd for a start
+_RESTART_TIMEOUT = 120.0
+
 # "status" mentions an event loop that has been blocked for longer than this
 _LOOP_BLOCKED_SECONDS = 3.0
 
@@ -420,6 +423,8 @@ class PyobsDaemonBase(abc.ABC):
         remarks = []
         if not status["ok"]:
             remarks.append(status["error"])
+        elif status.get("restarting"):
+            remarks.append("restarting")
         elif status["loop_blocked"] > _LOOP_BLOCKED_SECONDS:
             remarks.append(f"event loop blocked for {self._fmt_wait(status['loop_blocked'])}")
         elif not stopping:
@@ -438,12 +443,13 @@ class PyobsDaemonBase(abc.ABC):
         paths = sorted(glob.glob(os.path.join(self._config_path, "*.yaml")))
         return [self._module(p) for p in paths if not p.endswith(".shared.yaml")]
 
-    def _process_info(self, pid: int) -> dict[str, Any]:
+    def _process_info(self, pid: int, control_status: dict[str, Any] | None = None) -> dict[str, Any]:
         """Return uptime (seconds) and rss_mb for a running PID. No CPU -- that needs a
         shared sampling window across all processes, see _sample_cpu_percent."""
         try:
             proc = psutil.Process(pid)
-            uptime = time.time() - proc.create_time()
+            # a restarted module is still the same process, so only the module itself knows its start time
+            uptime = time.time() - ((control_status or {}).get("start_time") or proc.create_time())
             rss_mb = proc.memory_info().rss / 1024 / 1024
             return {"uptime": uptime, "rss_mb": rss_mb}
         except psutil.NoSuchProcess:
@@ -622,6 +628,86 @@ class PyobsDaemonBase(abc.ABC):
         print(f"{module} doesn't answer, these are its threads, innermost call first:\n")
         print(text or "(nothing, the process is probably stuck in the kernel)")
 
+    def _request_restarts(self, modules: list[str]) -> tuple[dict[str, dict[str, Any]], list[str], list[str]]:
+        """Asks running modules to restart themselves.
+
+        Returns:
+            - status from before the restart, by module, for those that restart
+            - modules that need a normal stop and start: not running, not answering, already stopping, started by an
+              older pyobs-core, or with a renamed config file, e.g. since they were disabled
+            - modules that refuse, e.g. because of an error in the config file, and go on running
+        """
+        restarting, others, refused = {}, [], []
+        for module, status in self._control_statuses(modules).items():
+            if status is None or not status["ok"] or "start_time" not in status or status["stopping"]:
+                others.append(module)
+                continue
+            try:
+                command_line = psutil.Process(status["pid"]).cmdline()
+            except psutil.Error:
+                command_line = []
+            args = self._pyobs_args(module)
+            if self._config_file(module) not in command_line:
+                others.append(module)
+                continue
+            try:
+                reply = control.request(self._control_socket(module), "restart", timeout=_COMMAND_TIMEOUT)
+            except (OSError, ValueError):
+                others.append(module)
+                continue
+            if not reply["ok"]:
+                print(f"{module}: {reply['error']}")
+                refused.append(module)
+                continue
+            print(f"Restarting {module}...")
+            if command_line[-len(args) :] != args:
+                print(f"{module} keeps the options it was started with, stop and start it to apply those of pyobsd.")
+            restarting[module] = status
+        return restarting, others, refused
+
+    def _wait_restarted(self, restarting: dict[str, dict[str, Any]]) -> list[str]:
+        """Waits until restarting modules are ready again. Returns those that are not."""
+        failed = []
+        remaining = dict(restarting)
+        announced: dict[str, float] = {}
+        # the old program has its own time limit for the shutdown, so this one starts again as long as it answers
+        timeouts = {module: time.time() + _RESTART_TIMEOUT for module in remaining}
+        try:
+            while remaining:
+                for module, status in self._control_statuses(list(remaining)).items():
+                    now = time.time()
+                    before = remaining[module]
+                    if not psutil.pid_exists(before["pid"]):
+                        print(f"{module} did not start again, see: pyobsd logs {module}")
+                    elif now > timeouts[module]:
+                        print(f"{module} is not ready yet, see: pyobsd logs {module}")
+                    elif status is None or not status["ok"]:
+                        continue
+                    elif status["stopping"]:
+                        print(f"{module} was stopped during the restart.")
+                    elif status["start_time"] == before["start_time"]:
+                        timeouts[module] = now + _RESTART_TIMEOUT
+                        deadline = status["stop_deadline"] or 0.0
+                        if deadline > now and announced.get(module) != deadline:
+                            announced[module] = deadline
+                            print(f"{module} is shutting down, waiting up to {self._fmt_wait(deadline - now)}.")
+                        continue
+                    elif status["ready"]:
+                        del remaining[module]
+                        continue
+                    else:
+                        continue
+                    failed.append(module)
+                    del remaining[module]
+                if remaining:
+                    time.sleep(0.2)
+        except KeyboardInterrupt:
+            print("\nStopped waiting.")
+            for module in remaining:
+                print(f'{module} keeps restarting in the background, see "pyobsd status".')
+            sys.exit(130)
+        return failed
+
     def list_modules(self) -> None:
         print("\n".join(self._list_configs()))
 
@@ -776,10 +862,23 @@ class PidFileDaemon(PyobsDaemonBase):
         # wait is for the systemd mode: here, the start needs the old process to be gone
         if kill:
             self.kill(modules=modules)
-        else:
-            self.stop(modules=modules)
-        time.sleep(1)
-        self.start(modules=modules)
+            time.sleep(1)
+            self.start(modules=modules)
+            return
+
+        # without names, all running modules stop and all enabled ones start
+        configs = self._list_configs()
+        to_start = modules or [m for m in configs if not m.startswith("_")]
+        to_stop = modules or [m for m in configs if self._running_pid(m) is not None]
+        restarting, _, refused = self._request_restarts(to_start)
+        done = {*restarting, *refused}
+        if to_stop := [m for m in to_stop if m not in done]:
+            self.stop(modules=to_stop)
+            time.sleep(1)
+        if to_start := [m for m in to_start if m not in done]:
+            self.start(modules=to_start)
+        if self._wait_restarted(restarting) or refused:
+            sys.exit(1)
 
     def status(self, print_json: bool = False, cpu_interval: float | None = None) -> None:
         configs = self._list_configs()
@@ -812,7 +911,7 @@ class PidFileDaemon(PyobsDaemonBase):
                 # same fields as in systemd mode, so consumers can tell the modes apart
                 common = {"mode": "pid", "enabled": module in configs and not module.startswith("_")}
                 if pid is not None:
-                    info = self._process_info(pid)
+                    info = self._process_info(pid, controls[module])
                     deadline = deadlines[module]
                     result[module] = {
                         **common,
@@ -834,7 +933,7 @@ class PidFileDaemon(PyobsDaemonBase):
             for module in modules:
                 pid = pids.get(module)
                 if pid is not None:
-                    info = self._process_info(pid)
+                    info = self._process_info(pid, controls[module])
                     cpu = cpu_by_pid.get(pid)
                     cpu_str = f"{cpu:>5.1f}%" if cpu is not None else f"{'-':>6}"
                     deadline = deadlines[module]

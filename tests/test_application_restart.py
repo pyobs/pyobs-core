@@ -4,6 +4,7 @@ specs/plans/2026-12-03-module-control-socket.md)."""
 from __future__ import annotations
 
 import os
+import sys
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -81,6 +82,8 @@ class Host:
         self.path = path
         self.socket = str(path / "camera.sock")
         self.daemon = PidFileDaemon(str(path), str(path), str(path), file_log=True, stop_timeout=0.5)
+        # with "python -m pytest", it would take one that is installed on this host
+        self.daemon._pyobs_exec = os.path.join(os.path.dirname(sys.executable), "pyobs")
 
     def start(self, config: str, condition: Callable[[dict[str, Any]], bool] = lambda s: s["ready"]) -> dict[str, Any]:
         self.configure(config)
@@ -188,6 +191,8 @@ def test_restart_although_shutdown_hangs(host: Host, module: str) -> None:
 
     after = host.wait_for(lambda s: s["start_time"] > before["start_time"])
     assert after["pid"] == before["pid"]
+    # with the module name
+    assert "[ERROR] (camera) shutdown.py" in (host.path / "camera.log").read_text()
 
 
 def test_module_restarts_itself(host: Host) -> None:

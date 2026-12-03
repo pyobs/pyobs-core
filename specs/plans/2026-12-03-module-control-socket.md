@@ -1,6 +1,6 @@
 # Plan: control socket and restart for modules
 
-Status: steps 1 (#1157) and 2 implemented (not released), the rest is proposed.
+Status: steps 1 (#1157), 2 (#1158) and 3 implemented (not released), the rest is proposed.
 Repos: pyobs-core, pyobs-qhyccd, pyobs-asi, pyobs-fli, pyobs-flipro, pyobs-sbig
 
 ## Summary
@@ -71,17 +71,20 @@ Why:
 
 ### Restart
 
-`Module.request_restart(warmup=False)` starts it, the socket command calls the same method. It is not part of an
-interface, so it cannot be called via comm. In a `MultiModule` it restarts the whole process.
+`Module.request_restart()` starts it, the socket command does the same. It is not part of an interface, so it cannot be
+called via comm. In a `MultiModule` it restarts the whole process. Step 4 adds the option `warmup`.
 
 1. Check that the config file still exists and parses, and that its class can be imported. If not, refuse, so that a typo
-   does not leave a telescope without its camera.
+   does not leave a telescope without its camera. The check is the same command with `--check` in another process: after
+   a package update, the running one still has the old packages loaded. It also finds broken packages and removed
+   options, but takes some seconds.
 2. Collect what the new process needs from the modules (`Module.get_restart_state()`, e.g. the cooling target).
 3. Close the module as usual.
 4. Flush the log handlers, mark all open files above stderr as close-on-exec, and call `os.execv` with the original
    command line and working directory. The collected state is passed in the environment variable
    `PYOBS_RESTART_STATE`. The new process removes it from its environment right away.
-5. After `startup()`, the application gives the state back (`Module.restore_restart_state()`).
+5. At the end of `startup()`, before it accepts calls, the module gets its state back
+   (`Module.restore_restart_state()`).
 
 Details:
 
@@ -91,15 +94,18 @@ Details:
   daemonize again, only take over the PID file and release it at its end (tested: it counts as its own, since the PID is
   the same).
 - **Open files:** SDKs may leave USB handles open, which would keep the camera busy. That is why they are closed on
-  exec.
+  exec. stdin, stdout and stderr have to stay open, `DaemonContext` leaves them close-on-exec.
 - **A shutdown that hangs:** the watchdog calls `os.execv` instead of `os._exit` (works from a thread, tested). A
   thread stuck in the kernel still blocks it, as it does SIGKILL.
 - **A stop during a restart wins.** If the camera was already closed cold, the stop has to wait for the new process, which
   opens the camera and warms it up: SIGTERM is blocked before `os.execv`, stays pending (tested), and is unblocked once the
   module is open.
+- **Downgrade:** a pyobs-core without `--check` lets the check fail, so the module needs a stop and start.
 - **Uptime:** the start time of the process does not change, so `pyobsd status` takes it from the socket.
 - **Old options:** the command line is reused, so changed pyobsd options (e.g. `log_level` in `/etc/pyobs.yaml`) only
-  apply after a stop and start. `pyobsd restart` compares and warns.
+  apply after a stop and start. `pyobsd restart` compares and warns. If the config file was renamed (module enabled or
+  disabled), it does a normal stop and start.
+- **No stop file and no `EXTEND_TIMEOUT_USEC` either.** If a stop comes during the warm-up, both follow then.
 
 ### Cooled cameras
 
@@ -140,8 +146,9 @@ FLI, FLI Pro and SBIG do that is not known.
 ### pyobs-web-admin
 
 Not part of this plan, but affected: in systemd mode it calls `pyobsd`, so its restart button keeps cameras cold as soon
-as pyobs-core is updated. In PID-file mode it has its own code and still warms up. Its own plan should settle both, plus
-status, log level and stacks in the web interface.
+as pyobs-core is updated. It waits up to 30 s for `pyobsd`, so if the check takes longer (slow host), it shows an error
+although the module restarts. In PID-file mode it has its own code and still warms up. Its own plan should settle both,
+plus status, log level and stacks in the web interface.
 
 ## Steps
 
@@ -151,10 +158,10 @@ Each step is one PR. Steps 1 and 2 do not change how modules stop or restart.
   Tests: blocked loop, stale socket file, path too long, `MultiModule`, `stop` while blocked.
 - [x] **2. `log_level` and `stacks`:** both commands in pyobsd, SIGUSR1. Tests: level goes back, no variable values in the
   stacks, awaited coroutines are followed.
-- [ ] **3. Restart, always with warm-up:** `request_restart()`, restart state, PID-file mode, watchdog, `pyobsd restart`.
+- [x] **3. Restart, always with warm-up:** `request_restart()`, restart state, PID-file mode, watchdog, `pyobsd restart`.
   Tests with real processes in PID-file mode: same PID, PID file kept, broken config refused, stop during a restart,
   hanging `close()`. Check by hand on a host in systemd mode: the unit stays active, also if the shutdown takes longer than
-  `TimeoutStopSec`.
+  `TimeoutStopSec`. Done on monet (systemd 257), together with steps 1 and 2.
 - [ ] **4. Stay cold:** `_cooling_survives_restart`, `--warmup`, `DummyCamera` as first user.
 - [ ] **5. Drivers**, one PR each after the hardware test, with a release of pyobs-core before:
   - [ ] pyobs-qhyccd

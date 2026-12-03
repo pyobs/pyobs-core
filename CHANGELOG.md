@@ -20,7 +20,15 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
   (`--logger`), and back after 30 minutes (`--minutes`).
 - `pyobsd stacks <module>`: shows where every thread and asyncio task of a running module is, also if its event loop is
   blocked or a C library keeps all of Python from running. Step 2 of the same plan.
+- `Module.request_restart()`: a module can restart its own process, e.g. if a driver can't recover otherwise. With
+  `get_restart_state()` and `restore_restart_state()`, it can keep something over the restart. Step 3 of the same plan.
 - `Comm.connected`: whether there is a connection to the server.
+
+### Changed
+
+- `pyobsd restart` restarts running modules in the same process, so the PID and the systemd unit stay. A module that
+  would not start again, e.g. because of an error in its config file or a broken package update, now refuses and goes on
+  running. It checks that with the new option `pyobs --check`. Changed options of pyobsd need a stop and start.
 
 ## [2.36.0] - 2026-12-02
 

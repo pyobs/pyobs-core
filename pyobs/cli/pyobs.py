@@ -91,6 +91,11 @@ class PyobsCLI(CLI):
             default=self._config.get("debug_time", None),
         )
 
+        # what a module runs before it restarts
+        self._parser.add_argument(
+            "--check", action="store_true", help="only check that the module could be created, do not run it"
+        )
+
         # version
         self._parser.add_argument("-v", "--version", action="version", version=version())
 
@@ -100,6 +105,7 @@ class PyobsCLI(CLI):
         return Application(**kwargs)
 
     def run(self) -> None:
+        from pyobs.utils import shutdown
         from pyobs.utils.control import SOCKET_SUFFIX
         from pyobs.utils.extras import import_or_exit
         from pyobs.utils.time import Time
@@ -114,8 +120,19 @@ class PyobsCLI(CLI):
         if self._config["pid_file"] is not None:
             self._check_pid_mode()
 
+        shutdown.remember_start_directory()
+
         # get full path of config
         self._config["config"] = os.path.abspath(self._config["config"])
+
+        if self._config["check"]:
+            from pyobs.application import check_config
+
+            try:
+                check_config(self._config["config"])
+            except ValueError as e:
+                sys.exit(str(e))
+            return
 
         # a module with a PID file always gets a control socket, next to it, where pyobsd looks for it. Absolute for the
         # same reason as the PID file, see _start_daemon
@@ -163,15 +180,27 @@ class PyobsCLI(CLI):
         import daemon
         from daemon import pidfile
 
+        from pyobs.utils import shutdown
+
+        class PidFile(pidfile.TimeoutPIDLockFile):
+            """PID file that can already be there with our own PID, after a restart."""
+
+            def acquire(self, *args: Any, **kwargs: Any) -> None:
+                if not self.i_am_locking():
+                    super().acquire(*args, **kwargs)
+
         # absolute, since DaemonContext changes into the run directory before the application gets the path
         pid_file = os.path.abspath(pid_file)
 
         # get run directory
         run_dir = os.path.dirname(pid_file)
 
-        # This launches the daemon in its context
+        # This launches the daemon in its context. After a restart, the process is a daemon already (None: as needed)
         with daemon.DaemonContext(
-            working_directory=run_dir, umask=0o002, pidfile=pidfile.TimeoutPIDLockFile(pid_file)
+            working_directory=run_dir,
+            umask=0o002,
+            pidfile=PidFile(pid_file),
+            detach_process=False if shutdown.is_restarted() else None,
         ) as _:
             return self.application(**{**self._config, "pid_file": pid_file}).run()
 

@@ -71,6 +71,10 @@ The command accepts the following optional parameters:
     Defaults to the name of the PID file with the ending **.sock**. Without a PID file and this option, there is no
     socket.
 
+:--check:
+    Only checks that the module could be created (options, config file, classes), without running it. A module does this
+    before it restarts.
+
 :--gui:
     Shows an additional GUI, which is especially useful under Windows, where a graceful exit is otherwise
     impossible.
@@ -133,9 +137,13 @@ There are four basic commands:
     SIGKILL (stuck in a driver call) keeps its PID file, so that it can't be started a second time.
 
 :pyobsd restart:
-    The **restart** command is equivalent to calling first **stop** and then **start**. Since it waits for the stop,
-    it can take as long as the warm-up of a cooled camera.
-    With **--kill**, it calls **stop --kill** instead of **stop**.
+    Running modules shut down and start again in the same process, and pyobsd waits until they are ready. This can take
+    as long as the warm-up of a cooled camera. A module first checks that it would start again, also after a package
+    update. If not, e.g. because of an error in its config file, it refuses and goes on running. A **stop** during the
+    restart wins. The modules keep the options they were started with, changed options of pyobsd (e.g. **--log-level**)
+    need a **stop** and **start**.
+    Modules that can't restart themselves (e.g. not running, not answering, or with a renamed config file) are stopped
+    and started. With **--kill**, all are killed and started.
 
 :pyobsd status:
     Gives an overview of detected configuration files and started modules. Each module is **running**, **stopped**,
@@ -173,8 +181,8 @@ and writes everything a module prints to the journal. The commands stay the same
   only shows as **failed** in **status** and in its log.
 - **stop** waits for the modules to stop, as long as they asked for (e.g. a camera warming up). **--no-wait**
   returns right away, **--kill** sends SIGKILL and then stops the unit, so that systemd doesn't restart it.
-- **restart** uses ``systemctl restart``. **--no-wait** returns once the restart is queued, without waiting for
-  the stop and the start. Without module names, it restarts the running enabled modules, stops the running
+- **restart** uses ``systemctl restart`` for modules that can't restart themselves. **--no-wait** returns once the
+  restart is requested, without waiting for it. Without module names, it restarts the running enabled modules, stops the running
   disabled ones and starts the other enabled ones. With **--kill**, the kill still waits (a few seconds at most),
   only the start doesn't.
 - **status** also shows **starting** (not open yet), **failed** (stopped after an error, or waiting for systemd

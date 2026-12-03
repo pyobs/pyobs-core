@@ -102,6 +102,26 @@ def test_mark_stopping_notifies_systemd(tmp_path: Path, monkeypatch: pytest.Monk
         assert sock.recv(1024) == b"STOPPING=1"
 
 
+def test_restart_turned_into_stop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nobody hears about a restart, but a stop during its warm-up must get the time the module asked for."""
+    address = str(tmp_path / "notify")
+    stop_file = tmp_path / "camera.pid.stopping"
+    shutdown.set_stop_file(str(stop_file))
+    with _receiver(address) as sock:
+        monkeypatch.setenv("NOTIFY_SOCKET", address)
+        shutdown.mark_restarting({})
+        shutdown.extend_stop_timeout(600.0)
+        assert shutdown.is_restarting()
+        assert not stop_file.exists()
+
+        shutdown.mark_stopping()
+        assert not shutdown.is_restarting()
+        assert sock.recv(1024) == b"STOPPING=1"
+        assert sock.recv(1024).startswith(b"EXTEND_TIMEOUT_USEC=59")
+    deadline = shutdown.read_stop_deadline(str(stop_file))
+    assert deadline is not None and deadline > time.time() + 590
+
+
 @pytest.mark.parametrize("content", ["", "soon", "12:30"])
 def test_read_stop_deadline_invalid(tmp_path: Path, content: str) -> None:
     stop_file = tmp_path / "camera.pid.stopping"

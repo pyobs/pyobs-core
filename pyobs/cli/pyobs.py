@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import sys
 from typing import TYPE_CHECKING, Any
@@ -93,7 +94,9 @@ class PyobsCLI(CLI):
 
         # what a module runs before it restarts
         self._parser.add_argument(
-            "--check", action="store_true", help="only check that the module could be created, do not run it"
+            "--check",
+            action="store_true",
+            help="only check the config file (classes and names of options), do not run the module",
         )
 
         # version
@@ -129,7 +132,7 @@ class PyobsCLI(CLI):
             from pyobs.application import check_config
 
             try:
-                check_config(self._config["config"])
+                check_config(self._config["config"], json.loads(os.environ.get(shutdown.KNOWN_OPTIONS_ENV, "[]")))
             except ValueError as e:
                 sys.exit(str(e))
             return

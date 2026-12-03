@@ -54,6 +54,7 @@ _watchdog: threading.Thread | None = None
 # during a restart, what the modules want to tell the new process (JSON), otherwise None
 _restart_state: str | None = None
 RESTART_STATE_ENV = "PYOBS_RESTART_STATE"
+KNOWN_OPTIONS_ENV = "PYOBS_KNOWN_OPTIONS"
 _restart_warmup = False
 
 # a camera was closed without a warm-up for the restart, so a stop has to wait for the new process, see mark_stopping()
@@ -157,9 +158,13 @@ def remember_start_directory() -> None:
         pass  # deleted
 
 
-def check_restart(timeout: float = 60.0) -> None:
+def check_restart(known_options: list[str], timeout: float = 60.0) -> None:
     """Runs the same command with ``--check`` in another process. This one still has the old packages loaded after an
     update, so it can't tell whether the new program would start. Blocks for some seconds.
+
+    Args:
+        known_options: Options of the config this process was started with, see :func:`pyobs.application.check_config`.
+        timeout: How long the check may take.
 
     Raises:
         ValueError: If the new program would not start.
@@ -167,7 +172,13 @@ def check_restart(timeout: float = 60.0) -> None:
     command = [*_restart_command(), "--check"]
     try:
         result = subprocess.run(
-            command, cwd=_start_directory, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout
+            command,
+            cwd=_start_directory,
+            env={**os.environ, KNOWN_OPTIONS_ENV: json.dumps(known_options)},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
         )
     except (OSError, subprocess.TimeoutExpired) as e:
         raise ValueError(f"Not restarting, the check failed: {e}") from e

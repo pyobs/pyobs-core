@@ -65,6 +65,11 @@ class Blocking(Module):
 class Camera(Module):
     pass
 
+class DynamicOption(Module):
+    def __init__(self, **kwargs):
+        kwargs.pop("speed")
+        super().__init__(**kwargs)
+
 class RestartsItself(Module):
     async def main(self):
         marker = Path(__file__).with_name("marker")
@@ -150,6 +155,25 @@ def test_error_in_config_is_refused(host: Host, capsys) -> None:
 
     assert "Not restarting: Error in" in capsys.readouterr().out
     assert host.wait_for(lambda s: s["ready"])["start_time"] == before["start_time"]
+
+
+@pytest.mark.parametrize("option", ["speeed: 1", "comm: {class: pyobs.comm.dummy.DummyComm, name: camera, pasword: x}"])
+def test_unknown_option_is_refused(host: Host, capsys, option: str) -> None:
+    before = host.start("class: restart_modules.DynamicOption\nspeed: 1\n")
+    host.configure(f"class: restart_modules.DynamicOption\nspeed: 1\n{option}\n")
+
+    with pytest.raises(SystemExit):
+        host.daemon.restart(["camera"])
+
+    assert "has no option" in capsys.readouterr().out
+    assert host.wait_for(lambda s: s["ready"])["start_time"] == before["start_time"]
+
+
+def test_option_not_listed_by_the_constructor(host: Host) -> None:
+    """The running module shows that the option is fine."""
+    host.start("class: restart_modules.DynamicOption\nspeed: 1\n")
+    host.configure("class: restart_modules.DynamicOption\nspeed: 2\nlabel: new\n")
+    host.daemon.restart(["camera"])
 
 
 def test_package_update(host: Host, capsys) -> None:

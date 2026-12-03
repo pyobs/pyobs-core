@@ -1,6 +1,6 @@
 # Plan: control socket and restart for modules
 
-Status: steps 1 (#1157), 2 (#1158), 3 (#1159) and 4 implemented (not released), the rest is proposed.
+Status: steps 1 (#1157), 2 (#1158), 3 (#1159) and 4 (#1160) released in 2.37.0, the rest is proposed.
 Repos: pyobs-core, pyobs-qhyccd, pyobs-asi, pyobs-fli, pyobs-flipro, pyobs-sbig
 
 ## Summary
@@ -77,7 +77,9 @@ cannot be called via comm. In a `MultiModule` it restarts the whole process.
 1. Check that the config file still exists and parses, and that its class can be imported. If not, refuse, so that a typo
    does not leave a telescope without its camera. The check is the same command with `--check` in another process: after
    a package update, the running one still has the old packages loaded. It also finds broken packages and removed
-   options, but takes some seconds.
+   options of `pyobs`, but takes some seconds. It can't create the module, since some constructors open serial ports, so
+   it only compares the names of the options with the constructors. Options that the module already runs with are fine,
+   since some classes don't list all of theirs. Wrong values are not found.
 2. Collect what the new process needs from the modules (`Module.get_restart_state()`, e.g. the cooling target).
 3. Close the module as usual.
 4. Flush the log handlers, mark all open files above stderr as close-on-exec, and call `os.execv` with the original

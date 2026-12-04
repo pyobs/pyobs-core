@@ -5,6 +5,12 @@ Status: standing snapshot: GitHub issues and fleet plan entries checked 2026-12-
 <details>
 <summary>Changelog (most recent first)</summary>
 
+- **2026-12-04** (evening re-check): re-queried open issues and latest releases of the 25 public
+  repos: 18 GitHub-open, 15 listed (brot #91 and portal #173 excluded as before),
+  no new issues and no new releases since the entries below. Core PR #1168
+  (`Comm.wait_for_capabilities()`, `f5430b08`) merged to `develop`, no open item attached. Updated
+  the desktop notification plan line for pyobs-gui PR #278. No reply yet on core #915 or gui #226.
+  Plans were only re-checked for what changed on `develop` since midday. Table 15.
 - **2026-12-04** (gui #226): pyobs-gui PR #278 merged to `develop` (`a1c0e2be`), CI ruff and
   pyrefly passed. #226 and #193 stay listed, macOS still doesn't work. Nothing else re-queried.
   Table 15.
@@ -734,8 +740,8 @@ One line per plan — same layout for every repo.
   `test/video.yaml`, zoom and crop follow-up #198)
 - **pyobs-gui**: [2026-10-04-desktop-notifications.md](../../../pyobs-gui/specs/plans/2026-10-04-desktop-notifications.md):
   desktop notifications for module `ERROR` and log `ERROR`/`CRITICAL` (*implemented, released* in v2.6.0,
-  checked on KDE; open: Windows shortcut #192/#227, macOS #193/#226 (not working on macOS 26 in an
-  external test), GNOME #194, startup summary #195, shutdown traceback #196, the last three
+  checked on KDE; open: Windows shortcut #192/#227, macOS #193/#226 (unsupported for now, reported
+  as an error since PR #278, not released), GNOME #194, startup summary #195, shutdown traceback #196, the last three
   consolidated in #228)
 - **pyobs-web-client** — [2026-10-04-video-live-view-modes.md](../../../pyobs-web-client/specs/plans/2026-10-04-video-live-view-modes.md) —
   *implemented* (v0.14.0; plan marked implemented in `0185962`). Open: run the

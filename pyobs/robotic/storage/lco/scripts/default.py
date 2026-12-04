@@ -21,6 +21,7 @@ from pyobs.interfaces import (
     ITelescope,
     IWindow,
 )
+from pyobs.robotic.scripts.imaging.cleanup import cleanup_after_failure, stop_guiding_and_telescope
 from pyobs.robotic.task import TaskData
 from pyobs.utils.enums import ImageType
 from pyobs.utils.logger import DuplicateFilter
@@ -120,6 +121,26 @@ class LcoDefaultScript(LcoScript):
             log.info("Moving to target %s...", cfg.target.name)
             async with self.comm.proxy(self.telescope, IPointingRaDec) as telescope:
                 track = asyncio.create_task(telescope.move_radec(cfg.target.ra, cfg.target.dec))
+
+        # guider and telescope to stop at the end
+        guiding = cfg.guiding_config is not None and cfg.guiding_config.mode == "ON"
+        autoguider = self.autoguider if guiding else None
+        telescope = self.telescope if self._image_type == ImageType.OBJECT else None
+
+        try:
+            await self._observe(data, track)
+
+        except BaseException:
+            # includes CancelledError, e.g. if Mastermind aborts the task
+            await cleanup_after_failure(self.comm, track, autoguider, telescope)
+            raise
+
+        # stop auto guiding and telescope
+        await stop_guiding_and_telescope(self.comm, autoguider, telescope)
+
+    async def _observe(self, data: TaskData | None, track: Future | asyncio.Task[Any]) -> None:
+        """Acquires, starts guiding and takes all images of the request."""
+        cfg = self.request.configurations[0]
 
         # acquisition?
         if cfg.acquisition_config is not None and cfg.acquisition_config.mode == "ON":
@@ -246,17 +267,6 @@ class LcoDefaultScript(LcoScript):
                 if sum(ic_durations) + avg_ic_duration > repeat_duration:
                     # doesn't seem so
                     config_finished = True
-
-        # stop auto guiding
-        if cfg.guiding_config is not None and cfg.guiding_config.mode == "ON" and autoguider is not None:
-            log.info("Stopping auto-guiding...")
-            await autoguider.stop()
-
-        # finally, stop telescope
-        if self._image_type == ImageType.OBJECT:
-            async with self.comm.proxy(self.telescope, ITelescope) as telescope:
-                log.info("Stopping telescope...")
-                await telescope.stop_motion()
 
     def get_fits_headers(self, namespaces: list[str] | None = None) -> dict[str, FitsHeaderEntry]:
         """Returns FITS header for the current status of this module.

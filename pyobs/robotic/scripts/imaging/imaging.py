@@ -26,6 +26,7 @@ from pyobs.interfaces import (
 )
 from pyobs.robotic.scheduler.targets import SiderealTarget, Target
 from pyobs.robotic.scripts import Script
+from pyobs.robotic.scripts.imaging.cleanup import cleanup_after_failure, stop_guiding_and_telescope
 from pyobs.robotic.utils.exptime import ExposureTimeProvider
 from pyobs.utils.enums import ImageType
 from pyobs.utils.parallel import Future
@@ -217,20 +218,26 @@ class ImagingScript(Script):
         # start tracking target
         track, target = await self._track_target(data)
 
-        # acquisition?
-        await self._perform_acquisition(track)
+        try:
+            # acquisition?
+            await self._perform_acquisition(track)
 
-        # guiding?
-        await self._start_guiding(track)
+            # guiding?
+            await self._start_guiding(track)
 
-        # total (exposure) time done in this config
-        self.exptime_done = 0.0
+            # total (exposure) time done in this config
+            self.exptime_done = 0.0
 
-        # repeat configuration
-        await self._run_configurations(target, track)
+            # repeat configuration
+            await self._run_configurations(target, track)
+
+        except BaseException:
+            # includes CancelledError, e.g. if Mastermind aborts the task
+            await cleanup_after_failure(self.comm, track, self._guider_to_stop(), self.telescope)
+            raise
 
         # stop auto guiding and telescope
-        await self._stop_all()
+        await stop_guiding_and_telescope(self.comm, self._guider_to_stop(), self.telescope)
 
     async def _track_target(self, data: TaskData | None) -> tuple[Future | asyncio.Task[Any], Target | None]:
         # got a target?
@@ -352,16 +359,8 @@ class ImagingScript(Script):
             await camera.grab_data()
         self.exptime_done += await instrument_config.get_exposure_time()
 
-    async def _stop_all(self) -> None:
-        if self.autoguider is not None and self.configuration.guiding_config.enabled:
-            log.info("Stopping auto-guiding...")
-            async with self.comm.proxy(self.autoguider, IAutoGuiding) as autoguider:
-                await autoguider.stop()
-
-        if self.telescope is not None:
-            log.info("Stopping telescope...")
-            async with self.comm.proxy(self.telescope, ITelescope) as telescope:
-                await telescope.stop_motion()
+    def _guider_to_stop(self) -> str | None:
+        return self.autoguider if self.configuration.guiding_config.enabled else None
 
     def get_fits_headers(self, namespaces: list[str] | None = None) -> dict[str, FitsHeaderEntry]:
         """Returns FITS header for the current status of this module.

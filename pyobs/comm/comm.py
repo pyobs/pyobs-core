@@ -561,6 +561,52 @@ class Comm:
     async def _get_capabilities(self, module: str, interface: type[Interface]) -> Any | None:
         return None
 
+    async def wait_for_capabilities(self, module: str, interface: type[Interface], timeout: float = 60.0) -> Any:
+        """Wait until a module has published its capabilities for the given interface, and return them.
+
+        Use this if a module needs the capabilities of another one for its own startup. Other than proxy(), it also
+        works in open(), where a module can't see other modules yet. The other module may still be starting. In open(),
+        keep the timeout well below the 120s that systemd allows for starting a module.
+
+        Args:
+            module: Module name (e.g. "camera").
+            interface: Interface class whose capabilities to fetch.
+            timeout: Maximum time to wait in seconds.
+
+        Returns:
+            Deserialized Capabilities dataclass instance.
+
+        Raises:
+            ValueError: If the interface has no capabilities, or if there are none after the timeout.
+        """
+        if interface.capabilities is None:
+            raise ValueError(f"{interface.__name__} has no capabilities.")
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        logged = False
+        while True:
+            try:
+                async with asyncio.timeout(max(0.0, deadline - loop.time())):
+                    capabilities = await self._query_capabilities(module, interface)
+            except TimeoutError:
+                capabilities = None
+            if capabilities is not None:
+                return capabilities
+
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise ValueError(f'No {interface.__name__} capabilities from "{module}" after {timeout:.0f}s.')
+            if not logged:
+                log.info('Waiting for %s capabilities of "%s"...', interface.__name__, module)
+                logged = True
+            await asyncio.sleep(min(1.0, remaining))
+
+    async def _query_capabilities(self, module: str, interface: type[Interface]) -> Any | None:
+        """Backend hook, asks a module once for its capabilities, None if it can't be reached or has none. Backends
+        whose _get_capabilities() retries or needs the module to be discovered must override this."""
+        return await self._get_capabilities(module, interface)
+
     async def set_presence(self, state: ModuleState, error_string: str = "") -> None:
         """Publish presence for this module (module lifecycle state).
 

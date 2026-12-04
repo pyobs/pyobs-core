@@ -1401,7 +1401,6 @@ class XmppComm(Comm):
         """
         if interface.capabilities is None:
             return None
-        ns = f"urn:pyobs:capabilities:{interface.__name__}:{interface.version}"
 
         result = None
         last_error: BaseException | None = None
@@ -1436,6 +1435,32 @@ class XmppComm(Comm):
                     )
                 await asyncio.sleep(_retry_delay(attempt))
         log.debug("get_capabilities disco result XML: %s", ET.tostring(result.xml).decode()[:500])
+        return self._parse_capabilities(result, interface)
+
+    async def _query_capabilities(self, module: str, interface: type[Interface]) -> Any | None:
+        """Ask a module once for its capabilities, see Comm.wait_for_capabilities().
+
+        Doesn't need the module in _online_clients: a disco#info request to the full JID also works while this module
+        hasn't sent its presence yet, i.e. during its startup, when it receives no presence from others.
+        """
+        jid = next((j for j in self._online_clients if j.startswith(f"{module}@")), None)
+        if jid is None:
+            jid = self._get_full_client_name(module)
+        try:
+            result = await asyncio.wait_for(
+                self.client.plugin["xep_0030"].get_info(jid=JID(jid), cached=False), timeout=10.0
+            )
+        except (slixmpp.exceptions.IqError, slixmpp.exceptions.IqTimeout, TimeoutError) as e:
+            log.debug("Could not get capabilities for %s from %s: %r", interface.__name__, module, e)
+            return None
+        return self._parse_capabilities(result, interface)
+
+    @staticmethod
+    def _parse_capabilities(result: Any, interface: type[Interface]) -> Any | None:
+        """Get the capabilities of an interface from a disco#info result."""
+        if interface.capabilities is None:
+            return None
+        ns = f"urn:pyobs:capabilities:{interface.__name__}:{interface.version}"
         # result.xml is the <iq> — the <query> is its child, capabilities are grandchildren
         for child in result.xml:
             for elem in child:

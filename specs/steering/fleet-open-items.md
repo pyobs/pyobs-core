@@ -5,6 +5,9 @@ Status: standing snapshot: GitHub issues and fleet plan entries checked 2026-12-
 <details>
 <summary>Changelog (most recent first)</summary>
 
+- **2026-12-04** (later): filed pyobs-core #1166 (imaging scripts skip cleanup on cancellation,
+  follow-up to #1022) and pyobs-archive #91 (loading box on refresh, reported on #74 after closing).
+  Replied on core #915 and pyobs-gui #226. Nothing else re-queried. Table 16.
 - **2026-12-04** (refresh): queried all 25 public, non-archived repos (the private
   `pyobs-dashboard-utils` is out of scope) and checked plans on `origin/develop` after a fetch.
   16 GitHub-open issues, 14 listed. Added pyobs-allsky-cloudcover #16. Closed as fixed and
@@ -619,20 +622,22 @@ in public repositories only. A local sibling checkout does not establish public 
 Plan summaries use public plan bodies and public commits/tags when an index is stale;
 hardware/deployment status is taken from public docs, not a new live check.
 
-## Open issues (14, checked 2026-12-04, see changelog)
+## Open issues (16, checked 2026-12-04, see changelog)
 
 One row per issue — same layout for every repo.
 
 | Repo | # | Title | Notes |
 |---|---|---|---|
+| pyobs-core | [#1166](https://github.com/pyobs/pyobs-core/issues/1166) | Imaging scripts leave guiding and tracking on after cancellation or error | *bug* — filed 2026-12-04; follow-up to #1022; found by reading the code, not reproduced |
 | pyobs-core | [#927](https://github.com/pyobs/pyobs-core/issues/927) | Stream guiding: re-centre the crop when the guide star drifts | filed 2026-09-29; follow-up to PR #926 |
-| pyobs-core | [#915](https://github.com/pyobs/pyobs-core/issues/915) | Does BaseTelescope want to know about meridian flips? | **external** (MichaelJEvan); filed 2026-09-23; design-stage; on 2026-10-08 the reporter described a working `pyobs-meridianflip` module that publishes an event ahead of the flip, proposed how Mastermind would consume it and offered to share the code or write up the event; no reply yet |
+| pyobs-core | [#915](https://github.com/pyobs/pyobs-core/issues/915) | Does BaseTelescope want to know about meridian flips? | **external** (MichaelJEvan); filed 2026-09-23; design-stage; on 2026-10-08 the reporter described a working `pyobs-meridianflip` module that publishes an event ahead of the flip, proposed how Mastermind would consume it and offered to share the code or write up the event; answered 2026-12-04, asking for both, suggesting a published state and asking about a running guider; waiting for the reporter |
 | pyobs-core | [#819](https://github.com/pyobs/pyobs-core/issues/819) | Proposal: additive interface versioning (`IDome`, `IDomeV2`, ...) | *design* — design doc landed 2026-08-28 and sanity-checked against `develop`; no plan yet |
 | pyobs-allsky-cloudcover | [#16](https://github.com/pyobs/pyobs-allsky-cloudcover/issues/16) | 2.0: open items before stable release | filed 2026-11-30; open: real-sky validation, partial cloud at night, NaN cast warning in `calibration/mask.py`; 2.0 is already released (v2.0.2) |
+| pyobs-archive | [#91](https://github.com/pyobs/pyobs-archive/issues/91) | Frame list still flashes the loading box on refresh | filed 2026-12-04; **external** report (MichaelJEvan) on #74 |
 | pyobs-brot | [#71](https://github.com/pyobs/pyobs-brot/issues/71) | Investigate root cause of settle timeouts on MONET South (was #61) | *bug* — split from #61 after its mitigation (staleness detection) shipped but was confirmed via the real PLC source not to explain the original symptom; needs mount-side telemetry/drive-fault investigation for the 2026-08-24 incident |
 | pyobs-gui | [#228](https://github.com/pyobs/pyobs-gui/issues/228) | Desktop notifications: remaining live checks (GNOME, startup summary, SIGTERM traceback) | filed 2026-10-17; overlaps #194, #195 and #196 |
 | pyobs-gui | [#227](https://github.com/pyobs/pyobs-gui/issues/227) | Desktop notifications: check Windows Start Menu shortcut (create_link_com) | filed 2026-10-17; overlaps #192 |
-| pyobs-gui | [#226](https://github.com/pyobs/pyobs-gui/issues/226) | Desktop notifications: check on macOS | filed 2026-10-17; overlaps #193; **external** test 2026-10-18 (MichaelJEvan, macOS 26.6.2, gui 2.8.1): no notification from a pip install (silently dropped, no error in the GUI) or from an ad-hoc signed conda bundle started in Terminal |
+| pyobs-gui | [#226](https://github.com/pyobs/pyobs-gui/issues/226) | Desktop notifications: check on macOS | filed 2026-10-17; overlaps #193; **external** test 2026-10-18 (MichaelJEvan, macOS 26.6.2, gui 2.8.1): no notification from a pip install (silently dropped, no error in the GUI) or from an ad-hoc signed conda bundle started in Terminal; answered 2026-12-04: plan is to report an error and document macOS as unsupported for now, not implemented |
 | pyobs-gui | [#198](https://github.com/pyobs/pyobs-gui/issues/198) | Live view: zoom and pan with a server-side crop | filed 2026-10-04; follow-up to #182, the raw-stream crop (`x`/`y`/`w`/`h`) already exists in pyobs-core |
 | pyobs-gui | [#196](https://github.com/pyobs/pyobs-gui/issues/196) | Traceback at shutdown after SIGTERM (hideEvent without running loop, event filter recursion) | filed 2026-10-04; not yet checked whether it is older than the notification work |
 | pyobs-gui | [#195](https://github.com/pyobs/pyobs-gui/issues/195) | Live check of the startup summary for modules already in ERROR | filed 2026-10-04; only unit tested so far |

@@ -5,6 +5,9 @@ Status: standing snapshot: GitHub issues and fleet plan entries checked 2026-12-
 <details>
 <summary>Changelog (most recent first)</summary>
 
+- **2026-12-04** (gui #226): pyobs-gui PR #278 merged to `develop` (`a1c0e2be`), CI ruff and
+  pyrefly passed. #226 and #193 stay listed, macOS still doesn't work. Nothing else re-queried.
+  Table 15.
 - **2026-12-04** (#1166): PR #1167 merged to `develop` (`01b34657`), CI pytest, ruff and pyrefly
   passed. Removed #1166; the issue is closed with a comment naming the PR (not released yet).
   Nothing else re-queried. Table 15.
@@ -639,7 +642,7 @@ One row per issue — same layout for every repo.
 | pyobs-brot | [#71](https://github.com/pyobs/pyobs-brot/issues/71) | Investigate root cause of settle timeouts on MONET South (was #61) | *bug* — split from #61 after its mitigation (staleness detection) shipped but was confirmed via the real PLC source not to explain the original symptom; needs mount-side telemetry/drive-fault investigation for the 2026-08-24 incident |
 | pyobs-gui | [#228](https://github.com/pyobs/pyobs-gui/issues/228) | Desktop notifications: remaining live checks (GNOME, startup summary, SIGTERM traceback) | filed 2026-10-17; overlaps #194, #195 and #196 |
 | pyobs-gui | [#227](https://github.com/pyobs/pyobs-gui/issues/227) | Desktop notifications: check Windows Start Menu shortcut (create_link_com) | filed 2026-10-17; overlaps #192 |
-| pyobs-gui | [#226](https://github.com/pyobs/pyobs-gui/issues/226) | Desktop notifications: check on macOS | filed 2026-10-17; overlaps #193; **external** test 2026-10-18 (MichaelJEvan, macOS 26.6.2, gui 2.8.1): no notification from a pip install (silently dropped, no error in the GUI) or from an ad-hoc signed conda bundle started in Terminal; answered 2026-12-04: plan is to report an error and document macOS as unsupported for now, not implemented |
+| pyobs-gui | [#226](https://github.com/pyobs/pyobs-gui/issues/226) | Desktop notifications: check on macOS | filed 2026-10-17; overlaps #193; **external** test 2026-10-18 (MichaelJEvan, macOS 26.6.2, gui 2.8.1): no notification from a pip install (silently dropped, no error in the GUI) or from an ad-hoc signed conda bundle started in Terminal; answered 2026-12-04; pyobs-gui PR #278 (`a1c0e2be`, on `develop`, not released) reports an error outside an app bundle and documents macOS as unsupported for now; notifications still don't work there |
 | pyobs-gui | [#198](https://github.com/pyobs/pyobs-gui/issues/198) | Live view: zoom and pan with a server-side crop | filed 2026-10-04; follow-up to #182, the raw-stream crop (`x`/`y`/`w`/`h`) already exists in pyobs-core |
 | pyobs-gui | [#196](https://github.com/pyobs/pyobs-gui/issues/196) | Traceback at shutdown after SIGTERM (hideEvent without running loop, event filter recursion) | filed 2026-10-04; not yet checked whether it is older than the notification work |
 | pyobs-gui | [#195](https://github.com/pyobs/pyobs-gui/issues/195) | Live check of the startup summary for modules already in ERROR | filed 2026-10-04; only unit tested so far |

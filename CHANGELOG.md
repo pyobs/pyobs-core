@@ -9,6 +9,12 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Fixed
+
+- `ImagingScript`, `TransitImagingScript` and `LcoDefaultScript` now stop auto-guiding and the telescope also
+  if they fail or are cancelled, not only after a successful run. A telescope that is initializing, parking or
+  parked is not stopped (#1166).
+
 ## [2.37.2] - 2026-12-03
 
 ### Fixed

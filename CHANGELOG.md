@@ -9,6 +9,14 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Added
+
+- `Comm.wait_for_capabilities()`: waits for the capabilities of another module, also in `open()`, e.g. to forward them.
+
+### Fixed
+
+- `WaitForMotionMixin` now really checks that all modules to wait for implement `IMotion`.
+
 ## [2.37.2] - 2026-12-03
 
 ### Fixed

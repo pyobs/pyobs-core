@@ -5,6 +5,9 @@ Status: standing snapshot: GitHub issues and fleet plan entries checked 2026-12-
 <details>
 <summary>Changelog (most recent first)</summary>
 
+- **2026-12-04** (#1166): PR #1167 merged to `develop` (`01b34657`), CI pytest, ruff and pyrefly
+  passed. Removed #1166; the issue is closed with a comment naming the PR (not released yet).
+  Nothing else re-queried. Table 15.
 - **2026-12-04** (later): filed pyobs-core #1166 (imaging scripts skip cleanup on cancellation,
   follow-up to #1022) and pyobs-archive #91 (loading box on refresh, reported on #74 after closing).
   Replied on core #915 and pyobs-gui #226. Nothing else re-queried. Table 16.
@@ -622,13 +625,12 @@ in public repositories only. A local sibling checkout does not establish public 
 Plan summaries use public plan bodies and public commits/tags when an index is stale;
 hardware/deployment status is taken from public docs, not a new live check.
 
-## Open issues (16, checked 2026-12-04, see changelog)
+## Open issues (15, checked 2026-12-04, see changelog)
 
 One row per issue — same layout for every repo.
 
 | Repo | # | Title | Notes |
 |---|---|---|---|
-| pyobs-core | [#1166](https://github.com/pyobs/pyobs-core/issues/1166) | Imaging scripts leave guiding and tracking on after cancellation or error | *bug* — filed 2026-12-04; follow-up to #1022; found by reading the code, not reproduced |
 | pyobs-core | [#927](https://github.com/pyobs/pyobs-core/issues/927) | Stream guiding: re-centre the crop when the guide star drifts | filed 2026-09-29; follow-up to PR #926 |
 | pyobs-core | [#915](https://github.com/pyobs/pyobs-core/issues/915) | Does BaseTelescope want to know about meridian flips? | **external** (MichaelJEvan); filed 2026-09-23; design-stage; on 2026-10-08 the reporter described a working `pyobs-meridianflip` module that publishes an event ahead of the flip, proposed how Mastermind would consume it and offered to share the code or write up the event; answered 2026-12-04, asking for both, suggesting a published state and asking about a running guider; waiting for the reporter |
 | pyobs-core | [#819](https://github.com/pyobs/pyobs-core/issues/819) | Proposal: additive interface versioning (`IDome`, `IDomeV2`, ...) | *design* — design doc landed 2026-08-28 and sanity-checked against `develop`; no plan yet |

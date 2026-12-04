@@ -64,7 +64,7 @@ class WaitForMotionMixin:
             raise ValueError("This is not a module.")
 
         # all need to be derived from IMotion
-        if not all([self.has_proxy(device, IMotion) for device in this.__wait_for_modules]):
+        if not all([await self.has_proxy(device, IMotion) for device in this.__wait_for_modules]):
             raise ValueError("Not all given devices are derived from IMotion!")
 
         # run until timeout

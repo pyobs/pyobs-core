@@ -53,6 +53,13 @@ For cases where a module might or might not be present, use
         if focuser is not None:
             await focuser.set_focus(focus_value)
 
+If a module needs the capabilities of another one for its own startup, e.g. to forward them, use
+:meth:`~pyobs.comm.Comm.wait_for_capabilities` in ``open()``. A proxy doesn't work there, since a module can't see
+other modules before its own startup has finished::
+
+    capabilities = await self.comm.wait_for_capabilities("filterwheel", IFilters, timeout=60)
+    await self.comm.set_capabilities(IFilters, capabilities)
+
 To find all currently connected modules that implement a given interface::
 
     cameras = await self.comm.clients_with_interface(ICamera)

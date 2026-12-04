@@ -1,10 +1,28 @@
 # Fleet open items: open issues and plans across the pyobs fleet
 
-Status: standing snapshot: GitHub issues and local fleet plan entries checked 2026-10-17 (third run).
+Status: standing snapshot: GitHub issues and fleet plan entries checked 2026-12-04.
 
 <details>
 <summary>Changelog (most recent first)</summary>
 
+- **2026-12-04** (refresh): queried all 25 public, non-archived repos (the private
+  `pyobs-dashboard-utils` is out of scope) and checked plans on `origin/develop` after a fetch.
+  16 GitHub-open issues, 14 listed. Added pyobs-allsky-cloudcover #16. Closed as fixed and
+  released, each with a comment: pyobs-asi #79 and #80 (filed and fixed 2026-11-16, PR #81,
+  `63c1815`, v2.4.0) and pyobs-portal #198 (`7a8f24b`, v2.8.0). Excluded although still open:
+  pyobs-brot #91 and portal #173, as before. Updated the notes for core #915 (reporter's reply of 2026-10-08) and gui #193/#226
+  (macOS 26 test of 2026-10-18). Added plans: init errors, shared cooling ramp, pyobsd systemd
+  mode, `ICloudCover`, `NewBitmapEvent`, buffered Influx publisher, module control socket
+  (core and web-admin). Removed the finished gui settings-dialog line. BROT initialization: the PLC
+  issues (BROTLib #68, MONETcommon #70, IAG50cm #104) closed 2026-11-06. Stale statuses, not
+  edited here: core plans index says `NewDataEvent` is proposed (plan: steps implemented); init
+  error plans say brot not released (it is, v2.5.0/v2.6.0); cooling ramp plan and index say
+  drivers proposed (merged and released); control socket step 5 box for pyobs-qhyccd is unticked
+  (code in v2.4.0); `NewBitmapEvent` step 7 is unticked (cloudcover v2.0.2 has the support);
+  portal restricted-users index says unreleased; cloudcover #16 still lists the stable release.
+  Earlier-noted pyobs-flipro and portal instrument-config statuses are still stale. Not
+  re-checked: hardware and deployment state, GitLab repos, open pull requests, BROTLib release
+  tags. Table 14.
 - **2026-10-17** (third skill run): re-queried all 26 live GitHub repos and `develop` commits since
   2026-10-17 in the local checkouts. Removed pyobs-brot #91: Python side released in brot v2.4.3
   (`b1f24f1`, `init()` joins a running startup and fails on an aborted one; on `main`, v2.4.2 had
@@ -601,24 +619,25 @@ in public repositories only. A local sibling checkout does not establish public 
 Plan summaries use public plan bodies and public commits/tags when an index is stale;
 hardware/deployment status is taken from public docs, not a new live check.
 
-## Open issues (13, checked 2026-10-17, see changelog)
+## Open issues (14, checked 2026-12-04, see changelog)
 
 One row per issue — same layout for every repo.
 
 | Repo | # | Title | Notes |
 |---|---|---|---|
 | pyobs-core | [#927](https://github.com/pyobs/pyobs-core/issues/927) | Stream guiding: re-centre the crop when the guide star drifts | filed 2026-09-29; follow-up to PR #926 |
-| pyobs-core | [#915](https://github.com/pyobs/pyobs-core/issues/915) | Does BaseTelescope want to know about meridian flips? | **external** (MichaelJEvan); filed 2026-09-23; design-stage; reporter runs a separate meridian-flip module and proposes Mastermind consume its advance/in-progress events to avoid starting exposures across a flip; event shape and integration remain undecided |
+| pyobs-core | [#915](https://github.com/pyobs/pyobs-core/issues/915) | Does BaseTelescope want to know about meridian flips? | **external** (MichaelJEvan); filed 2026-09-23; design-stage; on 2026-10-08 the reporter described a working `pyobs-meridianflip` module that publishes an event ahead of the flip, proposed how Mastermind would consume it and offered to share the code or write up the event; no reply yet |
 | pyobs-core | [#819](https://github.com/pyobs/pyobs-core/issues/819) | Proposal: additive interface versioning (`IDome`, `IDomeV2`, ...) | *design* — design doc landed 2026-08-28 and sanity-checked against `develop`; no plan yet |
+| pyobs-allsky-cloudcover | [#16](https://github.com/pyobs/pyobs-allsky-cloudcover/issues/16) | 2.0: open items before stable release | filed 2026-11-30; open: real-sky validation, partial cloud at night, NaN cast warning in `calibration/mask.py`; 2.0 is already released (v2.0.2) |
 | pyobs-brot | [#71](https://github.com/pyobs/pyobs-brot/issues/71) | Investigate root cause of settle timeouts on MONET South (was #61) | *bug* — split from #61 after its mitigation (staleness detection) shipped but was confirmed via the real PLC source not to explain the original symptom; needs mount-side telemetry/drive-fault investigation for the 2026-08-24 incident |
 | pyobs-gui | [#228](https://github.com/pyobs/pyobs-gui/issues/228) | Desktop notifications: remaining live checks (GNOME, startup summary, SIGTERM traceback) | filed 2026-10-17; overlaps #194, #195 and #196 |
 | pyobs-gui | [#227](https://github.com/pyobs/pyobs-gui/issues/227) | Desktop notifications: check Windows Start Menu shortcut (create_link_com) | filed 2026-10-17; overlaps #192 |
-| pyobs-gui | [#226](https://github.com/pyobs/pyobs-gui/issues/226) | Desktop notifications: check on macOS | filed 2026-10-17; overlaps #193 |
+| pyobs-gui | [#226](https://github.com/pyobs/pyobs-gui/issues/226) | Desktop notifications: check on macOS | filed 2026-10-17; overlaps #193; **external** test 2026-10-18 (MichaelJEvan, macOS 26.6.2, gui 2.8.1): no notification from a pip install (silently dropped, no error in the GUI) or from an ad-hoc signed conda bundle started in Terminal |
 | pyobs-gui | [#198](https://github.com/pyobs/pyobs-gui/issues/198) | Live view: zoom and pan with a server-side crop | filed 2026-10-04; follow-up to #182, the raw-stream crop (`x`/`y`/`w`/`h`) already exists in pyobs-core |
 | pyobs-gui | [#196](https://github.com/pyobs/pyobs-gui/issues/196) | Traceback at shutdown after SIGTERM (hideEvent without running loop, event filter recursion) | filed 2026-10-04; not yet checked whether it is older than the notification work |
 | pyobs-gui | [#195](https://github.com/pyobs/pyobs-gui/issues/195) | Live check of the startup summary for modules already in ERROR | filed 2026-10-04; only unit tested so far |
 | pyobs-gui | [#194](https://github.com/pyobs/pyobs-gui/issues/194) | GNOME: live check of desktop notifications | filed 2026-10-04; needs a GNOME session; done on KDE |
-| pyobs-gui | [#193](https://github.com/pyobs/pyobs-gui/issues/193) | macOS: check desktop notifications on a Mac | filed 2026-10-04; never tried, needs a Mac |
+| pyobs-gui | [#193](https://github.com/pyobs/pyobs-gui/issues/193) | macOS: check desktop notifications on a Mac | filed 2026-10-04; see the test result on #226 |
 | pyobs-gui | [#192](https://github.com/pyobs/pyobs-gui/issues/192) | Windows: verify Start Menu shortcut creation for desktop notifications (create_link_com untested) | filed 2026-10-04; the COM code has never run on Windows |
 
 ## Open plans
@@ -637,11 +656,30 @@ One row per issue — same layout for every repo.
   verification (6: gui v2.6.0 and web-client v0.14.0 code released), shim removal (8).
 
 - [2026-10-16-brot-initialization-completion.md](../plans/2026-10-16-brot-initialization-completion.md):
-  *implemented on `develop`, not deployed* (#91). `READY_STATE` 0.8 (calibrating) stays not-ready and
-  1.0 is reserved for completed startup. Released: Python in pyobs-brot v2.4.3, pyBROT status
-  (PR #48). Merged to `develop`: BROTLib PR #69, MONETcommon PR #71, IAG50cm PR #105 (PLC issues still
-  open). Open: PLC deployment, per-site hardware acceptance, rollout order (library mapping before
-  controllers).
+  *implemented, released on the Python side* (#91, pyobs-brot v2.4.3). PLC side merged to `develop`
+  (BROTLib, MONETcommon, IAG50cm), PLC issues closed 2026-11-06. A live retest of `init` from parked
+  against a BROTLib 0.7.2 PLC passed (#91 comment, 2026-10-17); `park` during an `init` was not
+  exercised. The plan header still says not deployed. Open: per-site deployment and acceptance.
+- [2026-11-02-init-aborted-error.md](../plans/2026-11-02-init-aborted-error.md) and
+  [2026-11-02-init-refused-error.md](../plans/2026-11-02-init-refused-error.md): *implemented,
+  released* (core 2.23.0, pyobs-brot v2.5.0/v2.6.0). Open: deployment on the telescope hosts.
+- [2026-11-11-shared-cooling-ramp.md](../plans/2026-11-11-shared-cooling-ramp.md): *implemented,
+  released* in core, pyobs-asi, -sbig, -fli, -flipro (Nov 2026), -qhyccd v2.4.0 and the gui display
+  (v2.9.0). Open: hardware check per camera before deploying (step 4; the plan records one
+  ASI2600MM warm-up check).
+- [2026-11-25-pyobsd-systemd-mode.md](../plans/2026-11-25-pyobsd-systemd-mode.md): *implemented,
+  released* (core 2.30.0/2.30.1, web-admin 2.5.0). Open: core tests for `pyobsd setup` (unticked).
+- [2026-11-30-icloudcover.md](../plans/2026-11-30-icloudcover.md): *implemented, released*,
+  including the GUI page with image overlays (gui v2.10.0). Open: check the `zenith_radius` and
+  `min_coverage` defaults on real frames.
+- [2026-12-01-newbitmapevent.md](../plans/2026-12-01-newbitmapevent.md): *steps 1 to 5 done,
+  support released*. Open: SAAO install and one-night check (step 6). Optional, not started: bitmaps
+  in the GUI, `allsky2fits.py` review, DNG/raw.
+- [2026-12-01-influx-buffered-publisher.md](../plans/2026-12-01-influx-buffered-publisher.md):
+  *done* (core 2.36.0, cloudcover 2.0.0). Open: manual InfluxDB outage check (step 8).
+- [2026-12-03-module-control-socket.md](../plans/2026-12-03-module-control-socket.md): *steps 1 to 4
+  released* (core 2.37.0); pyobs-qhyccd keeps the camera cold over a restart (v2.4.0). Open: step 5
+  for asi, fli, flipro and sbig (one PR each after a hardware test), step 6 docs and ADR.
 
 ### Design and rollout verification
 
@@ -664,6 +702,11 @@ One row per issue — same layout for every repo.
 
 One line per plan — same layout for every repo.
 
+- **pyobs-web-admin**: [2026-11-26-pyobsd-systemd-mode.md](../../../pyobs-web-admin/specs/plans/2026-11-26-pyobsd-systemd-mode.md):
+  *implemented, released* in v2.5.0. Open: a hub with one host in each mode not checked.
+- **pyobs-web-admin**: [2026-12-04-module-control-socket.md](../../../pyobs-web-admin/specs/plans/2026-12-04-module-control-socket.md):
+  *implemented, released* in v2.7.0 (needs core 2.37.2 on the host). Open: duration of "Restart all"
+  on a small host not measured.
 - **pyobs-brot**: client validation plan (see its `specs/plans/index.md`): *proposed*;
   validate the telescope classes against a live BROT telescope (offsets, preemption, state mapping,
   error and power handling, DUT1 and multi-field commands). Nothing implemented.
@@ -681,12 +724,9 @@ One line per plan — same layout for every repo.
   `test/video.yaml`, zoom and crop follow-up #198)
 - **pyobs-gui**: [2026-10-04-desktop-notifications.md](../../../pyobs-gui/specs/plans/2026-10-04-desktop-notifications.md):
   desktop notifications for module `ERROR` and log `ERROR`/`CRITICAL` (*implemented, released* in v2.6.0,
-  checked on KDE; open: Windows shortcut #192/#227, macOS #193/#226, GNOME #194, startup summary
-  #195, shutdown traceback #196, consolidated in #228)
-- **pyobs-gui**: [2026-10-04-settings-dialog.md](../../../pyobs-gui/specs/plans/2026-10-04-settings-dialog.md):
-  settings schema, YAML config and standalone settings dialog (*implemented, released* in v2.6.0,
-  steps 1 to 5; the unknown-root message detects core's `UnknownRootError`, PR #223, released in v2.8.0; nothing open)
-
+  checked on KDE; open: Windows shortcut #192/#227, macOS #193/#226 (not working on macOS 26 in an
+  external test), GNOME #194, startup summary #195, shutdown traceback #196, the last three
+  consolidated in #228)
 - **pyobs-web-client** — [2026-10-04-video-live-view-modes.md](../../../pyobs-web-client/specs/plans/2026-10-04-video-live-view-modes.md) —
   *implemented* (v0.14.0; plan marked implemented in `0185962`). Open: run the
   committed MJPEG/raw E2E tests, measure 2048×2048 Canvas cost, check multi-camera connection

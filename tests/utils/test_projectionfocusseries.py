@@ -64,3 +64,44 @@ async def test_analyse_image_uses_config(monkeypatch: pytest.MonkeyPatch) -> Non
     with pytest.raises(RuntimeError):
         await series.analyse_image(image, 10.0)
     assert clean.call_args.kwargs == {"backsub": False, "xbad": [3], "ybad": [5]}
+
+
+def test_fit_focus_ignores_collapsed_fwhm() -> None:
+    series = _series(10.0, 10.0)
+    series._data[3]["y"] = 1.0
+    series._data[7]["x"] = 0.5
+    assert len(series._valid_data()) == 9
+    foc, _ = series.fit_focus()
+    assert foc == pytest.approx(10.0, abs=0.03)
+
+
+def test_min_fwhm_disabled() -> None:
+    series = _series(10.0, 10.0, min_fwhm=None)
+    series._data[3]["y"] = 1.0
+    assert len(series._valid_data()) == 11
+
+
+def _correlation_with_noise_peak(n: int = 200) -> np.ndarray:
+    """Broad Gaussian from the stars plus a narrow peak at zero lag from pixel noise."""
+    lag = np.arange(n) - n // 2
+    stars = 0.5 * np.exp(-(lag**2) / (2 * 10.0**2))
+    noise = np.where(lag == 0, 5.0, 0.0)
+    return stars + noise
+
+
+def test_fit_correlation_ignores_zero_lag() -> None:
+    correl = _correlation_with_noise_peak()
+    assert ProjectionFocusSeries._fit_correlation(correl, 0).params["fwhm"].value < 5
+    assert ProjectionFocusSeries._fit_correlation(correl, 1).params["fwhm"].value == pytest.approx(23.55, rel=0.02)
+
+
+def test_fit_axis_falls_back_to_without_zero_lag() -> None:
+    correl = _correlation_with_noise_peak()
+    assert ProjectionFocusSeries()._fit_axis(correl).params["fwhm"].value == pytest.approx(23.55, rel=0.02)
+    assert ProjectionFocusSeries(zero_lag_width=0)._fit_axis(correl).params["fwhm"].value < 5
+
+
+def test_fit_axis_keeps_zero_lag_for_narrow_real_peak() -> None:
+    lag = np.arange(200) - 100
+    correl = np.exp(-(lag**2) / (2 * 2.0**2))  # FWHM 4.7 px, no noise peak
+    assert ProjectionFocusSeries()._fit_axis(correl).params["fwhm"].value == pytest.approx(4.71, rel=0.02)

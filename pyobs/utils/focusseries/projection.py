@@ -26,6 +26,8 @@ class ProjectionFocusSeries(FocusSeries):
         xbad: list[int] | None = None,
         ybad: list[int] | None = None,
         max_fwhm_ratio: float | None = 3.0,
+        min_fwhm: float | None = 2.0,
+        zero_lag_width: int = 1,
     ):
         """Initialize a new projection focus series.
 
@@ -35,6 +37,9 @@ class ProjectionFocusSeries(FocusSeries):
             ybad: Bad rows
             max_fwhm_ratio: Ignore images whose FWHM in x or y is larger than this times the median of the series,
                 e.g. from clouds or a failed fit. None disables it.
+            min_fwhm: Ignore images whose FWHM in x or y is below this [px]. None disables it.
+            zero_lag_width: If the FWHM of an axis is below min_fwhm, fit again without this many lags around zero
+                lag. Pixel noise adds a narrow peak at zero lag, which the fit picks up in faint fields. 0 disables it.
         """
 
         # stuff
@@ -42,6 +47,8 @@ class ProjectionFocusSeries(FocusSeries):
         self._xbad = xbad
         self._ybad = ybad
         self._max_fwhm_ratio = max_fwhm_ratio
+        self._min_fwhm = min_fwhm
+        self._zero_lag_width = zero_lag_width
         self._data: list[dict[str, float]] = []
 
     def reset(self) -> None:
@@ -83,15 +90,9 @@ class ProjectionFocusSeries(FocusSeries):
         xcorr = np.correlate(x, x, mode="same")
         ycorr = np.correlate(y, y, mode="same")
 
-        # filter out the peak (e.g. cosmics, ...)
-        # imx = np.argmax(xcorr)
-        # xcorr[imx] = 0.5 * (xcorr[imx - 1] + xcorr[imx + 1])
-        # imx = np.argmax(ycorr)
-        # ycorr[imx] = 0.5 * (ycorr[imx - 1] + ycorr[imx + 1])
-
         # fit cc functions to get fwhm
-        xfit = self._fit_correlation(xcorr)
-        yfit = self._fit_correlation(ycorr)
+        xfit = self._fit_axis(xcorr)
+        yfit = self._fit_axis(ycorr)
 
         # log it
         log.info(
@@ -168,15 +169,28 @@ class ProjectionFocusSeries(FocusSeries):
             for d in self._data
             if all(np.isfinite(d[k]) for k in ("focus", "x", "xerr", "y", "yerr")) and d["xerr"] > 0 and d["yerr"] > 0
         ]
-        if self._max_fwhm_ratio is None or len(data) == 0:
-            return data
-        xmax = self._max_fwhm_ratio * np.median([d["x"] for d in data])
-        ymax = self._max_fwhm_ratio * np.median([d["y"] for d in data])
-        valid = [d for d in data if d["x"] <= xmax and d["y"] <= ymax]
+        if self._min_fwhm is not None:
+            data_min = [d for d in data if d["x"] >= self._min_fwhm and d["y"] >= self._min_fwhm]
+        else:
+            data_min = data
+        if self._max_fwhm_ratio is None or len(data_min) == 0:
+            valid = data_min
+        else:
+            xmax = self._max_fwhm_ratio * np.median([d["x"] for d in data_min])
+            ymax = self._max_fwhm_ratio * np.median([d["y"] for d in data_min])
+            valid = [d for d in data_min if d["x"] <= xmax and d["y"] <= ymax]
         for d in data:
             if d not in valid:
                 log.warning("Ignoring image at focus %.3f with FWHM x=%.1f, y=%.1f.", d["focus"], d["x"], d["y"])
         return valid
+
+    def _fit_axis(self, correl: npt.NDArray[np.floating[Any]]) -> Any:
+        """Fits the correlation, again without the zero lag if the result is just the noise peak."""
+        fit = self._fit_correlation(correl)
+        if self._min_fwhm is None or self._zero_lag_width <= 0 or fit.params["fwhm"].value >= self._min_fwhm:
+            return fit
+        log.info("FWHM of %.1f is probably the noise peak, fitting without zero lag.", fit.params["fwhm"].value)
+        return self._fit_correlation(correl, self._zero_lag_width)
 
     @staticmethod
     def _window_function(arr: npt.NDArray[np.floating[Any]], border: int = 0) -> npt.NDArray[np.floating[Any]]:
@@ -240,19 +254,22 @@ class ProjectionFocusSeries(FocusSeries):
             return data
 
     @staticmethod
-    def _fit_correlation(correl: npt.NDArray[np.floating[Any]]) -> Any:
+    def _fit_correlation(correl: npt.NDArray[np.floating[Any]], zero_lag_width: int = 0) -> Any:
         from lmfit.models import GaussianModel
 
         # create Gaussian model
         model = GaussianModel()
 
-        # initial guess
+        # ignore lags around zero lag (np.correlate with mode="same" puts it at len // 2)
         x = np.arange(len(correl))
-        pars = model.guess(correl, x=x)
+        keep = np.abs(x - len(correl) // 2) > zero_lag_width if zero_lag_width > 0 else np.ones(len(x), dtype=bool)
+
+        # initial guess
+        pars = model.guess(correl[keep], x=x[keep])
         pars["sigma"].value = 20.0
 
         # fit
-        return model.fit(correl, pars, x=x)
+        return model.fit(correl[keep], pars, x=x[keep])
 
 
 __all__ = ["ProjectionFocusSeries"]

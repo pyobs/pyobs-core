@@ -4,13 +4,17 @@ import numpy as np
 from scipy.optimize import curve_fit
 
 
-def fit_hyperbola(x_arr: list[float], y_arr: list[float], y_err: list[float]) -> tuple[float, float]:
+def fit_hyperbola(
+    x_arr: list[float], y_arr: list[float], y_err: list[float], absolute_sigma: bool = True
+) -> tuple[float, float]:
     """Fit a hyperbola
 
     Args:
         x_arr: X data
         y_arr: Y data
         y_err: Y errors
+        absolute_sigma: If True, y_err are absolute errors. If False, they are only relative weights and the
+            covariance is scaled to the scatter around the fit.
 
     Returns:
         Minimum of hyperbola and its uncertainty
@@ -30,19 +34,16 @@ def fit_hyperbola(x_arr: list[float], y_arr: list[float], y_err: list[float]) ->
 
     # fit
     #
-    # absolute_sigma=True is required here: without it, curve_fit treats y_err as only
-    # relative weights and rescales the returned covariance matrix so that the fit's
-    # reduced chi-square equals 1. That makes the reported variance reflect how well the
-    # hyperbola shape matches this particular focus run rather than the actual per-point
-    # measurement uncertainty passed in via y_err, which silently miscalibrates every
-    # downstream error estimate.
+    # With absolute_sigma=True, the variance only reflects the errors passed in via y_err. Use False if those
+    # errors don't describe the real scatter of the points: curve_fit then rescales the covariance so that the
+    # reduced chi-square equals 1.
     coeffs, cov = curve_fit(
         lambda xx, aa, bb, cc: bb * np.sqrt((xx - cc) ** 2 / aa**2 + 1.0),
         x_arr,
         y_arr,
         sigma=y_err,
         p0=p0,
-        absolute_sigma=True,
+        absolute_sigma=absolute_sigma,
     )
 
     # return result

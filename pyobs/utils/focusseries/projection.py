@@ -20,21 +20,28 @@ class ProjectionFocusSeries(FocusSeries):
 
     __module__ = "pyobs.utils.focusseries"
 
-    def __init__(self, backsub: bool = True, xbad: list[int] | None = None, ybad: list[int] | None = None):
+    def __init__(
+        self,
+        backsub: bool = True,
+        xbad: list[int] | None = None,
+        ybad: list[int] | None = None,
+        max_fwhm_ratio: float | None = 3.0,
+    ):
         """Initialize a new projection focus series.
 
         Args:
             backsub: Do background subtraction?
-            xbad: Bad rows
-            ybad: Bad columns
+            xbad: Bad columns
+            ybad: Bad rows
+            max_fwhm_ratio: Ignore images whose FWHM in x or y is larger than this times the median of the series,
+                e.g. from clouds or a failed fit. None disables it.
         """
-
-        # test imports
 
         # stuff
         self._backsub = backsub
         self._xbad = xbad
         self._ybad = ybad
+        self._max_fwhm_ratio = max_fwhm_ratio
         self._data: list[dict[str, float]] = []
 
     def reset(self) -> None:
@@ -52,7 +59,7 @@ class ProjectionFocusSeries(FocusSeries):
         # clean data
         if image.safe_data is None:
             return
-        data = self._clean(image.data.astype(float))
+        data = self._clean(image.data.astype(float), backsub=self._backsub, xbad=self._xbad, ybad=self._ybad)
 
         # get projections
         xproj = np.mean(data, axis=0)
@@ -117,25 +124,32 @@ class ProjectionFocusSeries(FocusSeries):
             Tuple of new focus and its error
         """
 
-        # get data
-        focus = [d["focus"] for d in self._data]
-        xfwhm = [d["x"] for d in self._data]
-        xsig = [d["xerr"] for d in self._data]
-        yfwhm = [d["y"] for d in self._data]
-        ysig = [d["yerr"] for d in self._data]
+        # get data, ignoring failed and outlying measurements
+        data = self._valid_data()
+        if len(data) < 4:
+            raise ValueError(f"Only {len(data)} valid images in focus series, need at least 4.")
+        focus = [d["focus"] for d in data]
+        xfwhm = [d["x"] for d in data]
+        xsig = [d["xerr"] for d in data]
+        yfwhm = [d["y"] for d in data]
+        ysig = [d["yerr"] for d in data]
 
         # fit focus
         try:
-            # fit_hyperbola returns (focus, variance) for each axis
-            xfoc, xvar = fit_hyperbola(focus, xfwhm, xsig)
-            yfoc, yvar = fit_hyperbola(focus, yfwhm, ysig)
+            # fit_hyperbola returns (focus, variance) for each axis. The FWHM errors from the correlation fit are
+            # much too small, so only use them as weights and scale the covariance to the scatter of the points.
+            xfoc, xvar = fit_hyperbola(focus, xfwhm, xsig, absolute_sigma=False)
+            yfoc, yvar = fit_hyperbola(focus, yfwhm, ysig, absolute_sigma=False)
 
-            # inverse-variance weighted mean of the two independent axis estimates
+            # inverse-variance weighted mean of the two axis estimates. They also differ systematically (e.g. from
+            # astigmatism or seeing changing during the series), so add half their difference to the error.
             xweight = 1.0 / xvar
             yweight = 1.0 / yvar
             foc = (xfoc * xweight + yfoc * yweight) / (xweight + yweight)
-            err = np.sqrt(1.0 / (xweight + yweight))
-        except (RuntimeError, RuntimeWarning):
+            err = np.sqrt(1.0 / (xweight + yweight) + ((xfoc - yfoc) / 2.0) ** 2)
+        except (RuntimeError, RuntimeWarning, ZeroDivisionError):
+            raise ValueError("Could not find best focus.")
+        if not np.isfinite(foc) or not np.isfinite(err):
             raise ValueError("Could not find best focus.")
 
         # get min and max foci
@@ -146,6 +160,23 @@ class ProjectionFocusSeries(FocusSeries):
 
         # return it
         return float(foc), float(err)
+
+    def _valid_data(self) -> list[dict[str, float]]:
+        """Measurements with finite values and positive errors, without outliers in FWHM."""
+        data = [
+            d
+            for d in self._data
+            if all(np.isfinite(d[k]) for k in ("focus", "x", "xerr", "y", "yerr")) and d["xerr"] > 0 and d["yerr"] > 0
+        ]
+        if self._max_fwhm_ratio is None or len(data) == 0:
+            return data
+        xmax = self._max_fwhm_ratio * np.median([d["x"] for d in data])
+        ymax = self._max_fwhm_ratio * np.median([d["y"] for d in data])
+        valid = [d for d in data if d["x"] <= xmax and d["y"] <= ymax]
+        for d in data:
+            if d not in valid:
+                log.warning("Ignoring image at focus %.3f with FWHM x=%.1f, y=%.1f.", d["focus"], d["x"], d["y"])
+        return valid
 
     @staticmethod
     def _window_function(arr: npt.NDArray[np.floating[Any]], border: int = 0) -> npt.NDArray[np.floating[Any]]:

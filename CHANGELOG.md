@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries were converted from the former CHANGELOG.rst.
 
+## [Unreleased]
+
+### Fixed
+
+- `PhotometryFocusSeries` never worked: it read a `radius` column that no source detection provides and ignored
+  `radius_column`. `radius_column` (default now `fluxrad50`) is used, and new filters `min_fwhm` (default 3 px, drops
+  hot pixels and noise), `max_ellipticity` (default 0.3, was a fixed 0.1), `min_peak` (default off, was a fixed 1000)
+  and `min_sources` (default 3). Images that fail the filters raise an error instead of being skipped silently, and
+  the fit needs at least 4 images.
+
 ## [2.39.0] - 2026-12-07
 
 ### Added

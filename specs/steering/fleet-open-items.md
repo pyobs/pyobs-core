@@ -5,6 +5,9 @@ Status: standing snapshot: GitHub issues and fleet plan entries checked 2026-12-
 <details>
 <summary>Changelog (most recent first)</summary>
 
+- **2026-12-07** (cloudcover #16): closed and removed. NaN cast warning fixed (`3ba1f8e`, on
+  `develop`, not released). Real-sky validation and partial cloud at night were not done.
+  Nothing else re-queried. Table 14.
 - **2026-12-04** (releases): pyobs-core v2.38.0 (`53283d19`: #1166 script cleanup,
   `Comm.wait_for_capabilities()`) and pyobs-gui v2.10.1 (`72530539`: macOS notifications reported
   as unsupported, PR #278) released and on PyPI. #226 and #193 stay listed. Nothing deployed,
@@ -638,7 +641,7 @@ in public repositories only. A local sibling checkout does not establish public 
 Plan summaries use public plan bodies and public commits/tags when an index is stale;
 hardware/deployment status is taken from public docs, not a new live check.
 
-## Open issues (15, checked 2026-12-04, see changelog)
+## Open issues (14, checked 2026-12-04, see changelog)
 
 One row per issue — same layout for every repo.
 
@@ -647,7 +650,6 @@ One row per issue — same layout for every repo.
 | pyobs-core | [#927](https://github.com/pyobs/pyobs-core/issues/927) | Stream guiding: re-centre the crop when the guide star drifts | filed 2026-09-29; follow-up to PR #926 |
 | pyobs-core | [#915](https://github.com/pyobs/pyobs-core/issues/915) | Does BaseTelescope want to know about meridian flips? | **external** (MichaelJEvan); filed 2026-09-23; design-stage; on 2026-10-08 the reporter described a working `pyobs-meridianflip` module that publishes an event ahead of the flip, proposed how Mastermind would consume it and offered to share the code or write up the event; answered 2026-12-04, asking for both, suggesting a published state and asking about a running guider; waiting for the reporter |
 | pyobs-core | [#819](https://github.com/pyobs/pyobs-core/issues/819) | Proposal: additive interface versioning (`IDome`, `IDomeV2`, ...) | *design* — design doc landed 2026-08-28 and sanity-checked against `develop`; no plan yet |
-| pyobs-allsky-cloudcover | [#16](https://github.com/pyobs/pyobs-allsky-cloudcover/issues/16) | 2.0: open items before stable release | filed 2026-11-30; open: real-sky validation, partial cloud at night, NaN cast warning in `calibration/mask.py`; 2.0 is already released (v2.0.2) |
 | pyobs-archive | [#91](https://github.com/pyobs/pyobs-archive/issues/91) | Frame list still flashes the loading box on refresh | filed 2026-12-04; **external** report (MichaelJEvan) on #74 |
 | pyobs-brot | [#71](https://github.com/pyobs/pyobs-brot/issues/71) | Investigate root cause of settle timeouts on MONET South (was #61) | *bug* — split from #61 after its mitigation (staleness detection) shipped but was confirmed via the real PLC source not to explain the original symptom; needs mount-side telemetry/drive-fault investigation for the 2026-08-24 incident |
 | pyobs-gui | [#228](https://github.com/pyobs/pyobs-gui/issues/228) | Desktop notifications: remaining live checks (GNOME, startup summary, SIGTERM traceback) | filed 2026-10-17; overlaps #194, #195 and #196 |

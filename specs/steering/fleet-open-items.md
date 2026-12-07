@@ -5,6 +5,9 @@ Status: standing snapshot: GitHub issues and fleet plan entries checked 2026-12-
 <details>
 <summary>Changelog (most recent first)</summary>
 
+- **2026-12-07** (gui #196): closed and removed. Fixed by `90e0243` (released in v2.6.0), SIGTERM
+  rechecked offscreen on `develop`. Closing the window and Quit / Log out were not checked.
+  Nothing else re-queried. Table 13.
 - **2026-12-07** (cloudcover #16): closed and removed. NaN cast warning fixed (`3ba1f8e`, on
   `develop`, not released). Real-sky validation and partial cloud at night were not done.
   Nothing else re-queried. Table 14.
@@ -641,7 +644,7 @@ in public repositories only. A local sibling checkout does not establish public 
 Plan summaries use public plan bodies and public commits/tags when an index is stale;
 hardware/deployment status is taken from public docs, not a new live check.
 
-## Open issues (14, checked 2026-12-04, see changelog)
+## Open issues (13, checked 2026-12-04, see changelog)
 
 One row per issue — same layout for every repo.
 
@@ -652,11 +655,10 @@ One row per issue — same layout for every repo.
 | pyobs-core | [#819](https://github.com/pyobs/pyobs-core/issues/819) | Proposal: additive interface versioning (`IDome`, `IDomeV2`, ...) | *design* — design doc landed 2026-08-28 and sanity-checked against `develop`; no plan yet |
 | pyobs-archive | [#91](https://github.com/pyobs/pyobs-archive/issues/91) | Frame list still flashes the loading box on refresh | filed 2026-12-04; **external** report (MichaelJEvan) on #74 |
 | pyobs-brot | [#71](https://github.com/pyobs/pyobs-brot/issues/71) | Investigate root cause of settle timeouts on MONET South (was #61) | *bug* — split from #61 after its mitigation (staleness detection) shipped but was confirmed via the real PLC source not to explain the original symptom; needs mount-side telemetry/drive-fault investigation for the 2026-08-24 incident |
-| pyobs-gui | [#228](https://github.com/pyobs/pyobs-gui/issues/228) | Desktop notifications: remaining live checks (GNOME, startup summary, SIGTERM traceback) | filed 2026-10-17; overlaps #194, #195 and #196 |
+| pyobs-gui | [#228](https://github.com/pyobs/pyobs-gui/issues/228) | Desktop notifications: remaining live checks (GNOME, startup summary, SIGTERM traceback) | filed 2026-10-17; overlaps #194 and #195; the traceback is fixed (#196, closed) |
 | pyobs-gui | [#227](https://github.com/pyobs/pyobs-gui/issues/227) | Desktop notifications: check Windows Start Menu shortcut (create_link_com) | filed 2026-10-17; overlaps #192 |
 | pyobs-gui | [#226](https://github.com/pyobs/pyobs-gui/issues/226) | Desktop notifications: check on macOS | filed 2026-10-17; overlaps #193; **external** test 2026-10-18 (MichaelJEvan, macOS 26.6.2, gui 2.8.1): no notification from a pip install (silently dropped, no error in the GUI) or from an ad-hoc signed conda bundle started in Terminal; answered 2026-12-04; pyobs-gui PR #278 (`a1c0e2be`, released in v2.10.1) reports an error outside an app bundle and documents macOS as unsupported for now; notifications still don't work there |
 | pyobs-gui | [#198](https://github.com/pyobs/pyobs-gui/issues/198) | Live view: zoom and pan with a server-side crop | filed 2026-10-04; follow-up to #182, the raw-stream crop (`x`/`y`/`w`/`h`) already exists in pyobs-core |
-| pyobs-gui | [#196](https://github.com/pyobs/pyobs-gui/issues/196) | Traceback at shutdown after SIGTERM (hideEvent without running loop, event filter recursion) | filed 2026-10-04; not yet checked whether it is older than the notification work |
 | pyobs-gui | [#195](https://github.com/pyobs/pyobs-gui/issues/195) | Live check of the startup summary for modules already in ERROR | filed 2026-10-04; only unit tested so far |
 | pyobs-gui | [#194](https://github.com/pyobs/pyobs-gui/issues/194) | GNOME: live check of desktop notifications | filed 2026-10-04; needs a GNOME session; done on KDE |
 | pyobs-gui | [#193](https://github.com/pyobs/pyobs-gui/issues/193) | macOS: check desktop notifications on a Mac | filed 2026-10-04; see the test result on #226 |
@@ -747,7 +749,7 @@ One line per plan — same layout for every repo.
 - **pyobs-gui**: [2026-10-04-desktop-notifications.md](../../../pyobs-gui/specs/plans/2026-10-04-desktop-notifications.md):
   desktop notifications for module `ERROR` and log `ERROR`/`CRITICAL` (*implemented, released* in v2.6.0,
   checked on KDE; open: Windows shortcut #192/#227, macOS #193/#226 (unsupported for now, reported
-  as an error since v2.10.1), GNOME #194, startup summary #195, shutdown traceback #196, the last three
+  as an error since v2.10.1), GNOME #194, startup summary #195, the last two
   consolidated in #228)
 - **pyobs-web-client** — [2026-10-04-video-live-view-modes.md](../../../pyobs-web-client/specs/plans/2026-10-04-video-live-view-modes.md) —
   *implemented* (v0.14.0; plan marked implemented in `0185962`). Open: run the

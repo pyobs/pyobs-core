@@ -11,6 +11,11 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ### Fixed
 
+- `ProjectionFocusSeries` returned an FWHM of about 1 px for faint fields, because the Gaussian fit picked up the noise
+  peak at zero lag of the autocorrelation (73% of the frames of a MONET/S night in September 2025). If the FWHM of an
+  axis is below the new `min_fwhm` (default 2 px), it now fits again without `zero_lag_width` (default 1) lags around
+  zero lag, and images that are still below `min_fwhm` are ignored in the fit.
+
 - `PhotometryFocusSeries` never worked: it read a `radius` column that no source detection provides and ignored
   `radius_column`. `radius_column` (default now `fluxrad50`) is used, and new filters `min_fwhm` (default 3 px, drops
   hot pixels and noise), `max_ellipticity` (default 0.3, was a fixed 0.1), `min_peak` (default off, was a fixed 1000)

@@ -20,16 +20,37 @@ class PhotometryFocusSeries(FocusSeries):
 
     __module__ = "pyobs.utils.focusseries"
 
-    def __init__(self, source_detection: SourceDetection, radius_column: str = "radius", **kwargs: Any):
-        """Initialize a new projection focus series.
+    def __init__(
+        self,
+        source_detection: SourceDetection,
+        radius_column: str = "fluxrad50",
+        min_fwhm: float | None = 3.0,
+        max_ellipticity: float | None = 0.3,
+        min_peak: float | None = None,
+        min_sources: int = 3,
+        **kwargs: Any,
+    ):
+        """Initialize a new photometry focus series.
+
+        Uses the median radius of all sources that pass the filters below. Each filter needs its column in the
+        catalog of the source detection, e.g. SepSourceDetection.
 
         Args:
-            source_detection: Photometry to use for estimating PSF sizes
+            source_detection: Source detection to use for estimating PSF sizes.
+            radius_column: Catalog column with the size of a source, e.g. "fluxrad50" or "fwhm".
+            min_fwhm: Ignore sources with an FWHM below this [px], i.e. hot pixels and noise. None disables it.
+            max_ellipticity: Ignore sources with a larger ellipticity. None disables it.
+            min_peak: Ignore sources with a lower peak. None disables it.
+            min_sources: Ignore images with fewer valid sources.
         """
 
         # stuff
         self._source_detection: SourceDetection = get_object(source_detection, SourceDetection)
         self._radius_col = radius_column
+        self._min_fwhm = min_fwhm
+        self._max_ellipticity = max_ellipticity
+        self._min_peak = min_peak
+        self._min_sources = min_sources
         self._data: list[dict[str, float]] = []
 
     def reset(self) -> None:
@@ -46,24 +67,30 @@ class PhotometryFocusSeries(FocusSeries):
 
         # do photometry
         image = await self._source_detection(image)
-
-        # filter
         sources = image.safe_catalog
         if sources is None:
-            return
-        sources = sources[sources["ellipticity"] < 0.1]
-        sources = sources[sources["peak"] > 1000]
-        sources = sources[sources["radius"] > 0]
+            raise ValueError("No sources found.")
 
-        # calculate median radius
-        radius = np.median(sources["radius"])
-        radius_err = np.std(sources["radius"])
+        # filter
+        radius = np.asarray(sources[self._radius_col], dtype=float)
+        valid = np.isfinite(radius) & (radius > 0)
+        if self._min_fwhm is not None:
+            valid &= np.asarray(sources["fwhm"], dtype=float) >= self._min_fwhm
+        if self._max_ellipticity is not None:
+            valid &= np.asarray(sources["ellipticity"], dtype=float) < self._max_ellipticity
+        if self._min_peak is not None:
+            valid &= np.asarray(sources["peak"], dtype=float) > self._min_peak
+        radius = radius[valid]
+        if len(radius) < self._min_sources:
+            raise ValueError(f"Only {len(radius)} valid sources found, need at least {self._min_sources}.")
 
-        # log it
-        log.info("Found median radius of %.1f+-%.1f.", radius, radius_err)
+        # median radius, its error is the scatter between sources
+        r = float(np.median(radius))
+        rerr = float(np.std(radius))
+        log.info("Found median %s of %.2f+-%.2f from %d sources.", self._radius_col, r, rerr, len(radius))
 
         # add to list
-        self._data.append({"focus": focus_value, "r": radius, "rerr": radius_err})
+        self._data.append({"focus": focus_value, "r": r, "rerr": rerr})
 
     def get_data_points(self) -> list[AutoFocusPoint]:
         """Returns a list of data points."""
@@ -77,9 +104,12 @@ class PhotometryFocusSeries(FocusSeries):
         """
 
         # get data
-        focus = [d["focus"] for d in self._data]
-        r = [d["r"] for d in self._data]
-        rerr = [d["rerr"] for d in self._data]
+        data = [d for d in self._data if d["rerr"] > 0]
+        if len(data) < 4:
+            raise ValueError(f"Only {len(data)} valid images in focus series, need at least 4.")
+        focus = [d["focus"] for d in data]
+        r = [d["r"] for d in data]
+        rerr = [d["rerr"] for d in data]
 
         # fit focus
         try:

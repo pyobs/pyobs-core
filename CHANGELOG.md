@@ -9,6 +9,19 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Added
+
+- `AutoFocusSeries`: extends the series at the edge while the minimum isn't bracketed, up to `extend` images (default
+  `count`). The timeout of `auto_focus()` grows accordingly.
+- `ProjectionFocusSeries`: ignores images with an FWHM above `max_fwhm_ratio` (default 3) times the median of the series.
+- `fit_hyperbola()`: new parameter `absolute_sigma`.
+
+### Fixed
+
+- `ProjectionFocusSeries` ignored `backsub`, `xbad` and `ybad`.
+- `ProjectionFocusSeries` reported focus errors about 7 times too small: covariance now scaled to the scatter of the
+  points, plus half the difference between the x and y estimates.
+
 ## [2.38.0] - 2026-12-04
 
 ### Added

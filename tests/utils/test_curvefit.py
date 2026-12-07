@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from pyobs.utils.curvefit import fit_hyperbola
 
@@ -64,3 +65,19 @@ def test_fit_hyperbola_minimum_at_different_positions() -> None:
         y = make_hyperbola(x, a=0.5, b=0.3, c=true_min)
         result, _ = fit_hyperbola(x.tolist(), y.tolist(), err)
         assert abs(result - true_min) < 0.01, f"Failed for true_min={true_min}"
+
+
+def test_fit_hyperbola_relative_sigma_scales_variance_to_scatter() -> None:
+    """With absolute_sigma=False, too small errors don't make the variance too small."""
+    rng = np.random.default_rng(1)
+    x = np.linspace(1.0, 3.0, 11)
+    y = make_hyperbola(x, a=0.5, b=0.3, c=2.0) + rng.normal(0, 0.02, len(x))
+    err = [0.001] * len(x)
+
+    _, var_abs = fit_hyperbola(x.tolist(), y.tolist(), err)
+    _, var_rel = fit_hyperbola(x.tolist(), y.tolist(), err, absolute_sigma=False)
+    assert var_rel > 100 * var_abs
+
+    # scaling the errors doesn't change the variance anymore
+    _, var_rel2 = fit_hyperbola(x.tolist(), y.tolist(), [e * 10 for e in err], absolute_sigma=False)
+    assert var_rel2 == pytest.approx(var_rel)

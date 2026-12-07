@@ -27,6 +27,13 @@ from pyobs.utils.focusseries import FocusSeries
 log = logging.getLogger(__name__)
 
 
+async def _auto_focus_timeout(
+    obj: "AutoFocusSeries", count: int, step: float, exposure_time: float, **kwargs: Any
+) -> float:
+    """Timeout for auto_focus: 600s for the series, scaled up for the maximum number of extra images."""
+    return 600.0 * (1.0 + obj.max_extension(count) / (2 * count + 1))
+
+
 class AutoFocusSeries(Module, CameraSettingsMixin, IAutoFocus):
     """Module for auto-focusing a telescope."""
 
@@ -44,6 +51,7 @@ class AutoFocusSeries(Module, CameraSettingsMixin, IAutoFocus):
         binning: int | None = None,
         broadcast: bool = False,
         final_image: bool = True,
+        extend: int | None = None,
         **kwargs: Any,
     ):
         """Initialize a new auto focus system.
@@ -57,6 +65,8 @@ class AutoFocusSeries(Module, CameraSettingsMixin, IAutoFocus):
             init_offset_to_zero: If True, a zero offset is used as initial guess. Otherwise, the current value is used.
             broadcast: Whether to broadcast focus series images.
             final_image: Whether to take final image with optimal focus, which is always broadcasted.
+            extend: Maximum number of images to add at the edges of the series while the smallest value is at its
+                outermost point, i.e. the minimum isn't bracketed. None means the same as count, 0 disables it.
         """
         super().__init__(filters=filters, filter_name=filter_name, binning=binning, **kwargs)
 
@@ -70,6 +80,7 @@ class AutoFocusSeries(Module, CameraSettingsMixin, IAutoFocus):
         self._running = False
         self._broadcast = broadcast
         self._final_image = final_image
+        self._extend = extend
 
         # create focus series
         self._series: FocusSeries = get_object(series, FocusSeries)
@@ -96,8 +107,12 @@ class AutoFocusSeries(Module, CameraSettingsMixin, IAutoFocus):
         await self.comm.set_state(IAutoFocus, AutoFocusState())
         await self.comm.set_state(IRunning, RunningState(running=False))
 
+    def max_extension(self, count: int) -> int:
+        """Maximum number of images added at the edges of a series with the given count."""
+        return count if self._extend is None else max(self._extend, 0)
+
     @raises(exc.AbortedError, exc.FocusError)
-    @timeout(600)
+    @timeout(_auto_focus_timeout)
     async def auto_focus(self, count: int, step: float, exposure_time: float, **kwargs: Any) -> AutoFocusResult:
         """Perform an autofocus series.
 
@@ -171,56 +186,27 @@ class AutoFocusSeries(Module, CameraSettingsMixin, IAutoFocus):
         # loop focus values
         log.info("Starting focus series...")
         for foc in focus_values:
-            # set focus
-            if self._offset:
-                log.info("Changing focus offset to %.2fmm...", foc)
-            else:
-                log.info("Changing focus to %.2fmm...", foc)
-            if self._abort.is_set():
-                raise exc.AbortedError()
+            await self._set_focus(float(foc))
+            await self._measure(exposure_time)
+
+        # extend the series while the minimum is at one of its edges
+        low, high = float(focus_values[0]), float(focus_values[-1])
+        for _ in range(self.max_extension(count)):
+            edge = self._minimum_at_edge()
+            if edge == 0:
+                break
+            foc = low - step if edge < 0 else high + step
+            log.info("Minimum not bracketed, extending series to %.2fmm...", foc)
             try:
-                async with self.proxy(self._focuser, IFocuser) as focuser:
-                    if self._offset:
-                        await focuser.set_focus_offset(float(foc))
-                    else:
-                        await focuser.set_focus(float(foc))
-
-            except (exc.PyobsError, ValueError):
-                raise exc.FocusError("Could not set new focus value.")
-
-            # do exposure
-            log.info("Taking picture...")
-            if self._abort.is_set():
-                raise exc.AbortedError()
-            try:
-                filename = await self._take_image(exposure_time)
-            except exc.PyobsError:
-                log.error("Could not take image.")
-                continue
-
-            # download image
-            log.info("Downloading image...")
-            image = await self.vfs.read_image(filename)
-
-            # get actual focus
-            async with self.proxy(self._focuser, IFocuser) as focuser:
-                foc_state = focuser.get_state(IFocuser)
-                if self._offset:
-                    actual_focus = foc_state.focus_offset if foc_state is not None else 0.0
-                else:
-                    actual_focus = foc_state.focus if foc_state is not None else 0.0
-
-            # analyse
-            log.info("Analysing picture...")
-            try:
-                await self._series.analyse_image(image, actual_focus)
-            except Exception:
-                # do nothing...
-                log.info("Could not analyse image.")
-                continue
-
-            # publish state
-            await self.comm.set_state(IAutoFocus, AutoFocusState(points=self._series.get_data_points()))
+                await self._set_focus(foc)
+            except exc.FocusError:
+                log.warning("Could not extend focus series.")
+                break
+            low, high = min(low, foc), max(high, foc)
+            await self._measure(exposure_time)
+        else:
+            if self.max_extension(count) > 0 and self._minimum_at_edge() != 0:
+                log.warning("Minimum still not bracketed after extending focus series.")
 
         # fit focus
         if self._abort.is_set():
@@ -277,6 +263,72 @@ class AutoFocusSeries(Module, CameraSettingsMixin, IAutoFocus):
 
         # return result
         return focus[0], focus[1]
+
+    async def _set_focus(self, foc: float) -> None:
+        """Set focus or focus offset."""
+        if self._offset:
+            log.info("Changing focus offset to %.2fmm...", foc)
+        else:
+            log.info("Changing focus to %.2fmm...", foc)
+        if self._abort.is_set():
+            raise exc.AbortedError()
+        try:
+            async with self.proxy(self._focuser, IFocuser) as focuser:
+                if self._offset:
+                    await focuser.set_focus_offset(foc)
+                else:
+                    await focuser.set_focus(foc)
+        except (exc.PyobsError, ValueError):
+            raise exc.FocusError("Could not set new focus value.")
+
+    async def _measure(self, exposure_time: float) -> None:
+        """Take an image at the current focus and add it to the series."""
+
+        # do exposure
+        log.info("Taking picture...")
+        if self._abort.is_set():
+            raise exc.AbortedError()
+        try:
+            filename = await self._take_image(exposure_time)
+        except exc.PyobsError:
+            log.error("Could not take image.")
+            return
+
+        # download image
+        log.info("Downloading image...")
+        image = await self.vfs.read_image(filename)
+
+        # get actual focus
+        async with self.proxy(self._focuser, IFocuser) as focuser:
+            foc_state = focuser.get_state(IFocuser)
+            if self._offset:
+                actual_focus = foc_state.focus_offset if foc_state is not None else 0.0
+            else:
+                actual_focus = foc_state.focus if foc_state is not None else 0.0
+
+        # analyse
+        log.info("Analysing picture...")
+        try:
+            await self._series.analyse_image(image, actual_focus)
+        except Exception:
+            # do nothing...
+            log.info("Could not analyse image.")
+            return
+
+        # publish state
+        await self.comm.set_state(IAutoFocus, AutoFocusState(points=self._series.get_data_points()))
+
+    def _minimum_at_edge(self) -> int:
+        """Whether the smallest value of the series is at its lower (-1) or upper (+1) edge, or inside (0)."""
+        points = sorted((p for p in self._series.get_data_points() if np.isfinite(p.value)), key=lambda p: p.focus)
+        if len(points) < 3:
+            return 0
+        imin = int(np.argmin([p.value for p in points]))
+        if imin == 0:
+            return -1
+        if imin == len(points) - 1:
+            return 1
+        return 0
 
     async def _take_image(self, exposure_time: float) -> str:
         async with self.proxy(self._camera, IExposureTime) as camera:

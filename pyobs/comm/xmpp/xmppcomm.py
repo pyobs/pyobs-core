@@ -233,6 +233,8 @@ class XmppComm(Comm):
         self._interface_features: dict[str, list[str]] = {}
         self._peer_sent_events: dict[str, set[tuple[str, int]]] = {}
         self._discovery_retries: dict[str, asyncio.Task[None]] = {}
+        # first disco#info of a peer still in flight, removed if the peer leaves meanwhile
+        self._discovering: dict[str, object] = {}
         self._warned_version_mismatches: set[tuple[str, str]] = set()
         self._user = user
         self._password = password
@@ -361,6 +363,8 @@ class XmppComm(Comm):
         self._xmpp.add_event_handler("got_online", self._got_online)
         self._xmpp.add_event_handler("changed_status", self._got_presence_update)
         self._xmpp.add_event_handler("got_offline", self._got_offline)
+        # got_offline only fires once the last resource of an account is gone
+        self._xmpp.add_event_handler("presence_unavailable", self._presence_unavailable)
         self._xmpp.add_event_handler("disconnected", functools.partial(self._disconnected, client=self._xmpp))
 
         # server given?
@@ -495,8 +499,8 @@ class XmppComm(Comm):
         # disconnect all clients
         for jid in list(self._online_clients):
             self._jid_got_offline(jid)
-        for jid in list(self._discovery_retries):
-            self._cancel_discovery_retry(jid)
+        for jid in list(self._discovering) + list(self._discovery_retries):
+            self._stop_discovery(jid)
 
         if client.kicked_by_conflict:
             # another session took over our JID/resource -- reconnecting would just
@@ -769,12 +773,31 @@ class XmppComm(Comm):
 
         # try to get the peer online; if its disco#info failed, keep trying in the background, since
         # slixmpp won't fire got_online again until the peer went offline and came back
-        if await self._process_online(msg):
+        token = self._discovering[jid] = object()
+        done = await self._process_online(msg)
+
+        # The peer may have left while we waited, e.g. one that never answers and so makes the query
+        # fail only once it is gone. A retry started now would never be cancelled. A newer got_online
+        # for the same JID also ends up here, and takes care of the peer itself.
+        if self._discovering.get(jid) is not token:
+            return
+        del self._discovering[jid]
+
+        if done:
             self._cancel_discovery_retry(jid)
         elif jid not in self._discovery_retries:
             task = asyncio.create_task(self._retry_discovery(msg))
             self._discovery_retries[jid] = task
             task.add_done_callback(_log_task_exception)
+
+    def _stop_discovery(self, jid: str) -> None:
+        """Give up on the disco#info of a peer that is gone."""
+        self._discovering.pop(jid, None)
+        self._cancel_discovery_retry(jid)
+
+    def _presence_unavailable(self, msg: Any) -> None:
+        """A single resource went offline, others of the same account may still be there."""
+        self._stop_discovery(msg["from"].full)
 
     def _cancel_discovery_retry(self, jid: str) -> None:
         """Cancel a pending background disco#info retry for the given JID, if any."""
@@ -968,7 +991,7 @@ class XmppComm(Comm):
             del self._interface_cache[jid]
         self._interface_features.pop(jid, None)
         self._peer_sent_events.pop(jid, None)
-        self._cancel_discovery_retry(jid)
+        self._stop_discovery(jid)
 
         # send event
         self._send_event_to_module(ModuleClosedEvent(), module_name)

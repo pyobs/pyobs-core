@@ -16,6 +16,9 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 - `XmppComm`: with a wrong password, the process ended with exit code 0, so systemd's `Restart=on-failure` didn't
   restart it. `open()` now raises a `ConnectionError`, and a failed login during a reconnect is retried like other
   reconnect errors.
+- XMPP: a client that left before its `disco#info` was answered was queried again forever, filling every module's log
+  with "disco#info for ... failed (User session not found)". The same happened if one of several logins of an account
+  left.
 
 ## [2.39.1] - 2026-12-07
 

@@ -456,7 +456,7 @@ wheels = [
 
 [[package]]
 name = "astroquery"
-version = "0.4.11"
+version = "0.4.12"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "astropy" },
@@ -468,9 +468,9 @@ dependencies = [
     { name = "pyvo" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/32/48/273dbde090e071f9d264d084bc49193d126498d2906172b78febd9d62e28/astroquery-0.4.11.tar.gz", hash = "sha256:5537529bddc7fa07e773d5cd9baca593e3f5d93474edd1914f68e89506042b33", size = 12561055, upload-time = "2025-09-20T04:26:36.744Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/65/7b/4db949ca01880dcacea2eff4273656fb52a332de2f6ed21cb8bc76979e10/astroquery-0.4.12.tar.gz", hash = "sha256:dd222dda7a200cd1851914b917236181c3ceffabb8fed9f7be6462396594bcde", size = 15565845, upload-time = "2026-11-30T18:26:25.677Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e3/ca/944b328f2c60b83896a9223312e21e46cdc1fef57565e853da4544ff6a8e/astroquery-0.4.11-py3-none-any.whl", hash = "sha256:e34f114b285dd07a10ddb2065ebce829b01b0e740fd89dbc81a3077808e24b2d", size = 11139417, upload-time = "2025-09-20T04:26:31.881Z" },
+    { url = "https://files.pythonhosted.org/packages/b9/47/65ff56ae7f536fb3af7b5dd41598260b5f06095fd0b7caa76b6af34775fe/astroquery-0.4.12-py3-none-any.whl", hash = "sha256:eca8c441387c244c0b6f0c4f083aac32718031cbbb18d811454a011c2a4ed9fe", size = 11223634, upload-time = "2026-11-30T18:26:22.33Z" },
 ]
 
 [[package]]

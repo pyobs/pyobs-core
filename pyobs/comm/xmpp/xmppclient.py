@@ -134,6 +134,11 @@ class XmppClient(slixmpp.ClientXMPP):
         return self._jid_conflict
 
     @property
+    def auth_failed(self) -> bool:
+        """Whether the server rejected all authentication attempts."""
+        return self._auth_event.is_set() and not self._auth_success
+
+    @property
     def conflict_reason(self) -> str | None:
         """Human-readable reason text sent alongside the conflict stream error, if any."""
         return self._conflict_reason

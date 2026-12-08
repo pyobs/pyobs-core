@@ -34,6 +34,7 @@ def make_comm() -> XmppComm:
     comm._interface_features = {}
     comm._peer_sent_events = {}
     comm._discovery_retries = {}
+    comm._discovering = {}
     comm._client_states = {}
     comm._online_clients = []
     comm._presence_callbacks = {}
@@ -202,6 +203,48 @@ async def test_offline_cancels_retry_and_clears_peer_events() -> None:
     assert task.cancelled()
     assert JID not in comm._discovery_retries
     assert JID not in comm._peer_sent_events
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("leave", ["_got_offline", "_presence_unavailable"])
+async def test_peer_leaving_during_first_disco_starts_no_retry(leave: str) -> None:
+    """A peer that doesn't answer makes disco#info fail only after it left, with the offline already handled."""
+    comm = make_comm()
+    gate = asyncio.Event()
+
+    async def get_interfaces(_jid: str) -> None:
+        await gate.wait()
+        return None
+
+    comm._get_interfaces = get_interfaces  # type: ignore[method-assign]
+    comm._retry_discovery = AsyncMock()  # type: ignore[method-assign]
+
+    online = asyncio.create_task(comm._got_online(presence_msg()))
+    await asyncio.sleep(0)
+    getattr(comm, leave)(presence_msg())
+    gate.set()
+    await online
+
+    comm._retry_discovery.assert_not_called()
+    assert comm._discovery_retries == {}
+    assert comm._discovering == {}
+
+
+@pytest.mark.asyncio
+async def test_one_resource_leaving_cancels_its_retry() -> None:
+    """got_offline doesn't fire while another resource of the account is still online."""
+    comm = make_comm()
+    comm._get_interfaces = AsyncMock(return_value=None)  # type: ignore[method-assign]
+
+    with patch("pyobs.comm.xmpp.xmppcomm._retry_delay", return_value=60.0):
+        await comm._got_online(presence_msg())
+        task = comm._discovery_retries[JID]
+        await asyncio.sleep(0)
+        comm._presence_unavailable(presence_msg())
+        await asyncio.sleep(0)
+
+    assert task.cancelled()
+    assert comm._discovery_retries == {}
 
 
 # ---------------------------------------------------------------------------

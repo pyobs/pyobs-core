@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries were converted from the former CHANGELOG.rst.
 
+## [2.39.2] - 2026-12-08
+
+### Fixed
+
+- `XmppComm`: an empty `password:` in the config left the module hanging in "Opening module". A password that is not a
+  string now raises a `ValueError`.
+- `XmppComm`: with a wrong password, the process ended with exit code 0, so systemd's `Restart=on-failure` didn't
+  restart it. `open()` now raises a `ConnectionError`, and a failed login during a reconnect is retried like other
+  reconnect errors.
+- XMPP: a client that left before its `disco#info` was answered was queried again forever, filling every module's log
+  with "disco#info for ... failed (User session not found)". The same happened if one of several logins of an account
+  left.
+
 ## [2.39.1] - 2026-12-07
 
 ### Fixed

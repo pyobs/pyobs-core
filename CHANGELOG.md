@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries were converted from the former CHANGELOG.rst.
 
+## [Unreleased]
+
+### Fixed
+
+- `XmppComm`: an empty `password:` in the config left the module hanging in "Opening module". A password that is not a
+  string now raises a `ValueError`.
+- `XmppComm`: with a wrong password, the process ended with exit code 0, so systemd's `Restart=on-failure` didn't
+  restart it. `open()` now raises a `ConnectionError`, and a failed login during a reconnect is retried like other
+  reconnect errors.
+
 ## [2.39.1] - 2026-12-07
 
 ### Fixed

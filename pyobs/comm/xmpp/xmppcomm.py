@@ -221,6 +221,11 @@ class XmppComm(Comm):
         """
         Comm.__init__(self, *args, **kwargs)
 
+        # an empty "password:" in a YAML config gives None, on which slixmpp fails inside a stanza handler,
+        # leaving open() waiting forever
+        if not isinstance(password, str):
+            raise ValueError(f"XMPP password must be a string, got {type(password).__name__} (check the comm config).")
+
         # variables
         self._connected = False
         self._online_clients: list[str] = []
@@ -298,8 +303,8 @@ class XmppComm(Comm):
     async def open(self) -> None:
         """Open the connection to the XMPP server.
 
-        Returns:
-            Whether opening was successful.
+        Raises:
+            ConnectionError: If logging in to the server failed.
         """
 
         # connect
@@ -404,9 +409,9 @@ class XmppComm(Comm):
 
         # wait for connected
         if not await self._xmpp.wait_connect():
-            if self._module is not None:
-                self._module.quit()
-            return
+            # raise, so that a failed start ends the process with an error; in a reconnect, _reconnect() retries
+            self._xmpp.abort()
+            raise ConnectionError(f"Could not log in to XMPP server as {self._jid}.")
 
         # wait a little and finished
         await asyncio.sleep(1)
@@ -478,6 +483,10 @@ class XmppComm(Comm):
             return
         if client is not self._xmpp:
             # stale event from a client that's already been replaced/aborted
+            return
+        if client.auth_failed:
+            # _connect() raises for this, so whoever called it handles it -- a second reconnect from here
+            # would run in parallel
             return
         self._connected = False
         # note: self._capabilities holds our *own* capabilities, set once in open(); keep them,

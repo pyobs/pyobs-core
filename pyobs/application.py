@@ -335,6 +335,8 @@ class Application:
         logging.basicConfig(handlers=handlers, level=logging.getLevelName(log_level.upper()))
         logging.captureWarnings(True)
         warnings.simplefilter("always", DeprecationWarning)
+        # aiohttp's multipart parser calls its own deprecated unread_data(), once per chunk of an upload
+        warnings.filterwarnings("ignore", message=r"unread_data\(\) is deprecated", category=DeprecationWarning)
 
         # change some loggers
         logging.getLogger("slixmpp.util.sasl.client").setLevel(logging.WARNING)

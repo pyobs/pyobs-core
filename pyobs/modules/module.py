@@ -699,6 +699,24 @@ class Module(Object, IModule, IConfig):
             }
         ]
 
+    def control_state(self, interfaces: list[str] | None = None) -> list[dict[str, Any]]:
+        """The last published state of this module for the control socket, with one entry per module in this process.
+
+        Args:
+            interfaces: Names of the interfaces whose state is wanted, None for all published ones.
+
+        Called from another thread, possibly while the event loop is blocked, so it only reads copies."""
+        copies = self._comm.state_copies() if self._comm is not None else {}
+        wanted = {name: copy for name, copy in copies.items() if interfaces is None or name in interfaces}
+        return [
+            {
+                "name": self.name,
+                "interfaces": [i.__name__ for i in self.interfaces],
+                "states": {name: copy[1] for name, copy in wanted.items()},
+                "updated": {name: copy[0] for name, copy in wanted.items()},
+            }
+        ]
+
     async def execute(self, method: str, *args: Any, **kwargs: Any) -> Any:
         """Execute a local method safely with type conversion
 
@@ -1158,6 +1176,10 @@ class MultiModule(Module):
     def control_status(self) -> list[dict[str, Any]]:
         """Status of all sub-modules."""
         return [status for mod in self._modules.values() for status in mod.control_status()]
+
+    def control_state(self, interfaces: list[str] | None = None) -> list[dict[str, Any]]:
+        """Published state of all sub-modules."""
+        return [state for mod in self._modules.values() for state in mod.control_state(interfaces)]
 
     def quit(self) -> None:
         """Quit all sub-modules."""

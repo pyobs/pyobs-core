@@ -166,6 +166,13 @@ There are four basic commands:
     Shows where every thread and asyncio task of a running module is, e.g. to find out why it hangs. If the module
     doesn't answer, because a C library keeps all of Python from running, it only shows the threads.
 
+:pyobsd state [module ...] [--interface <name> ...] [--json]:
+    Shows the state that running modules have published, the last value per interface, e.g. ``pyobsd state roof
+    --interface IMotion``. It is read from the control socket of the module, so it also works while the module's event
+    loop is blocked, and shows how long ago each value was set. Without a module, all are asked; those that can't be
+    answered (not running, started with an older pyobs-core) are left out. With **--json**, the answer of every module
+    is printed as it came from the socket.
+
 :pyobsd setup:
     Sets up the host, see :ref:`cli-pyobsd-setup`.
 

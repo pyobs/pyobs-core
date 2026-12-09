@@ -43,6 +43,14 @@ class HoldingGil(Module):
 class Blocking(Module):
     async def main(self):
         time.sleep(60)
+
+class Publishing(Module):
+    async def open(self):
+        await super().open()
+        from pyobs.interfaces import IMotion, MotionState
+        from pyobs.utils.enums import MotionStatus
+
+        await self.comm.set_state(IMotion, MotionState(status=MotionStatus.PARKED))
 """
 
 Start = Callable[..., tuple["subprocess.Popen[bytes]", str]]
@@ -120,6 +128,29 @@ def test_blocked_event_loop(start: Start) -> None:
 
     assert request(path, "stop") == {"ok": True}
     assert process.wait(timeout=10) == 1
+
+
+def test_state(start: Start) -> None:
+    """The last published state, also filtered, and a bad filter is refused."""
+    _, path = start("class: control_modules.Publishing\n")
+    wait_for(path, ready)
+
+    [entry] = request(path, "state")["modules"]
+    assert entry["name"] == "camera"
+    assert "IModule" in entry["interfaces"]
+    assert entry["states"]["IMotion"]["status"] == "parked"
+    assert abs(entry["updated"]["IMotion"] - time.time()) < 60
+
+    assert request(path, "state", interfaces=["IReady"])["modules"][0]["states"] == {}
+    assert list(request(path, "state", interfaces=["IMotion"])["modules"][0]["states"]) == ["IMotion"]
+    assert request(path, "state", interfaces="IMotion")["ok"] is False
+
+
+def test_state_while_the_event_loop_is_blocked(start: Start) -> None:
+    _, path = start("class: control_modules.Blocking\n")
+    wait_for(path, lambda status: status["loop_blocked"] > 1)
+
+    assert request(path, "state")["ok"] is True
 
 
 def daemon(path: str) -> PidFileDaemon:

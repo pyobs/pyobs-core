@@ -179,6 +179,12 @@ class PyobsDaemonCLI(CLI):
         sp.add_parser("stacks", help="show where a running module is, e.g. one that hangs").add_argument(
             "module", type=str
         )
+        state_parser = sp.add_parser("state", help="show the state that running modules have published")
+        state_parser.add_argument("modules", nargs="*", help="modules to ask (default: all)")
+        state_parser.add_argument(
+            "--interface", action="append", dest="interfaces", metavar="NAME", help="only this interface, e.g. IMotion"
+        )
+        state_parser.add_argument("--json", action="store_true", help="print as JSON")
         self._add_setup_parser(sp)
         # internal: what the systemd unit runs, replaces pyobsd with "pyobs" for the module, in the foreground
         sp.add_parser("exec").add_argument("module", type=str)
@@ -291,6 +297,8 @@ class PyobsDaemonCLI(CLI):
                 )
             case "stacks":
                 daemon.stacks(self._config["module"])
+            case "state":
+                daemon.state(self._config["modules"], self._config["interfaces"], print_json=self._config["json"])
             case "exec":
                 daemon.exec_module(self._config["module"])
 
@@ -736,6 +744,37 @@ class PyobsDaemonBase(abc.ABC):
                 print(f'{module} keeps restarting in the background, see "pyobsd status".')
             sys.exit(130)
         return failed
+
+    def _control_state(self, module: str, interfaces: list[str] | None) -> dict[str, Any] | None:
+        """What a running module says about its published state. None if it can't be asked (not running, started with
+        an older pyobs-core, no access), {"ok": False, ...} if it doesn't answer or doesn't know the command."""
+        options = {"interfaces": interfaces} if interfaces else {}
+        try:
+            return control.request(self._control_socket(module), "state", timeout=_CONTROL_TIMEOUT, **options)
+        except TimeoutError:
+            return {"ok": False, "error": "no answer"}
+        except (OSError, ValueError):
+            return None
+
+    def state(self, modules: list[str], interfaces: list[str] | None = None, print_json: bool = False) -> None:
+        """Prints the state that running modules have published (the last value per interface), read from their control
+        sockets. Modules that can't be asked are left out."""
+        names = modules or self._list_configs()
+        with ThreadPoolExecutor(max_workers=max(1, len(names))) as pool:
+            replies = dict(zip(names, pool.map(lambda m: self._control_state(m, interfaces), names)))
+        if print_json:
+            print(json.dumps({m: r for m, r in replies.items() if r is not None}))
+            return
+        for module, reply in replies.items():
+            if reply is None:
+                continue
+            if not reply["ok"]:
+                print(f"{module}: {reply['error']}")
+                continue
+            for entry in reply["modules"]:
+                for interface, state in entry["states"].items():
+                    age = time.time() - entry["updated"][interface]
+                    print(f"{entry['name']}  {interface}  {json.dumps(state)}  ({self._fmt_wait(age)} ago)")
 
     def list_modules(self) -> None:
         print("\n".join(self._list_configs()))

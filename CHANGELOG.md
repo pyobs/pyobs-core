@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries were converted from the former CHANGELOG.rst.
 
+## [2.40.0] - 2026-12-09
+
+### Added
+
+- Control socket: the new command `state` returns the last state that a module published per interface (e.g.
+  `IMotion` of a roof), as JSON, with the time each was set. `interfaces` limits it to some interfaces. It only reads a
+  copy kept by `Comm.set_state`, so it also answers while the event loop is blocked. The socket still does not call
+  any method of a module.
+- `pyobsd state [module ...] [--interface NAME ...] [--json]` shows it. Modules that are not running, or were started
+  with an older pyobs-core, are left out.
+- `pyobs.utils.statejson.to_json`: a state as plain JSON values (dataclasses to dicts, enums to their value, times to
+  UTC ISO strings, NaN to `null`).
+
+### Fixed
+
+- Ignore aiohttp's `unread_data()` deprecation warning.
+
 ## [2.39.2] - 2026-12-08
 
 ### Fixed

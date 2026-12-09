@@ -68,9 +68,10 @@ pyobs-web-client 0.20.1:
 - `Comm.set_state` keeps a JSON-ready copy of the value per interface, with the time it was set:
   `self._state_copy[interface.__name__] = (time.time(), to_json(state))`. Replacing a dict entry is atomic in CPython,
   so the socket thread reads it without a lock; it copies the dict before it iterates.
-- `to_json`: `dataclasses.asdict`, then enums to their value, `Time` to ISO (`isot`, UTC), `datetime` to ISO, numpy
-  scalars to Python numbers, everything else that JSON can't take to `str`. A value that fails is stored as
-  `{"error": "..."}` and logged once per interface, it never breaks `set_state`.
+- `to_json` (`pyobs/utils/statejson.py`): pydantic's `TypeAdapter(object).dump_python(mode="json")` with a fallback for
+  what it doesn't know: `Time` to ISO (`isot`, UTC), numpy scalars to Python numbers, the rest to `str`. Dataclasses
+  become dicts, enums their value, NaN and infinity `None`. A value that fails is logged and no copy is made for that
+  interface, it never breaks `set_state`.
 - `Module.control_state(interfaces: list[str] | None)` returns one entry per module (also for `MultiModule`, like
   `control_status`):
 
@@ -128,10 +129,9 @@ Each step is one PR and one release; the client hides the row until a site has b
 
 ## Risks
 
-- **Serializing in `set_state` costs time on every publish.** Some modules publish often (pointing states while
-  tracking, maybe several times per second). Inference: `asdict` of a small dataclass is microseconds, but not
-  measured. If it matters, keep the dataclass and serialize on request (then the copy has to be immutable or the
-  module must not change a published object; not checked).
+- **Serializing in `set_state` costs time on every publish.** Measured 2026-12-09: 4.5 µs for a `MotionState` (the
+  first, hand-written version needed 6.9 µs), so even a module that publishes many times per second doesn't notice.
+  Larger states (`WeatherState.readings`, `DataStackState`) are not measured.
 - **Large states** (`WeatherState.readings`, `DataStackState`) go out whole unless filtered. No cap by decision 4; the
   hub always filters.
 - **A module that never calls `set_state`** has nothing to report for that interface. `missing_published_state()`

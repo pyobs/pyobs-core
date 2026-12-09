@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
+import time
 from collections.abc import Callable, Coroutine
 from typing import TYPE_CHECKING, Any, overload
 
@@ -10,6 +11,7 @@ from pyobs.events import Event, LogEvent, ModuleClosedEvent, registered_events
 from pyobs.interfaces import Interface
 from pyobs.interfaces.interface import get_registered_interface
 from pyobs.utils.enums import ModuleState
+from pyobs.utils.statejson import to_json
 
 from .commlogging import CommLoggingHandler
 from .proxy import Proxy, ProxyType, _ProxyContext
@@ -44,6 +46,9 @@ class Comm:
         self._events_subscribed: set[type[Event]] = set()
         self._closing = asyncio.Event()
         self._published_state: set[type[Interface]] = set()
+        # the last state per interface name as JSON values, with the time it was set: read from the control socket
+        # thread, so an entry is only ever replaced as a whole
+        self._state_copies: dict[str, tuple[float, Any]] = {}
 
     @property
     def has_module(self) -> bool:
@@ -520,7 +525,21 @@ class Comm:
             state: State object to publish.
         """
         self._published_state.add(interface)
+        self._copy_state(interface, state)
         await self._set_state(interface, state)
+
+    def _copy_state(self, interface: type[Interface], state: Any) -> None:
+        """Keeps the state as JSON values for the control socket. Never raises: it must not keep a module from
+        publishing."""
+        try:
+            self._state_copies[interface.__name__] = (time.time(), to_json(state))
+        except Exception:
+            log.exception("Could not make a copy of the %s state for the control socket.", interface.__name__)
+
+    def state_copies(self) -> dict[str, tuple[float, Any]]:
+        """The last published state per interface name as JSON values, with the Unix time it was set. Safe to call
+        from another thread."""
+        return dict(self._state_copies)
 
     async def _set_state(self, interface: type[Interface], state: Any) -> None:
         pass

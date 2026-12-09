@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+import time
 from pathlib import Path
 from typing import Any
 
@@ -86,3 +87,56 @@ def test_stop_also_uses_socket(daemon, mocker) -> None:
         server.close()
     assert kill.call_args.args == (os.getpid(), pyobsd.signal.SIGTERM)
     assert requests == [{"command": "stop"}]
+
+
+def test_state(daemon, capsys) -> None:
+    reply = {
+        "modules": [
+            {
+                "name": "camera",
+                "interfaces": ["IRoof", "IMotion"],
+                "states": {"IMotion": {"status": "parked"}},
+                "updated": {"IMotion": time.time() - 5},
+            }
+        ]
+    }
+    requests: list[dict[str, Any]] = []
+
+    def handler(request: dict[str, Any], uid: int | None) -> dict[str, Any]:
+        requests.append(request)
+        return reply
+
+    server = ControlServer(daemon._control_socket("camera"), handler)
+    server.start()
+    try:
+        daemon.state([], ["IMotion"])
+        line = capsys.readouterr().out.splitlines()[-1]
+        assert line.startswith('camera  IMotion  {"status": "parked"}  (')
+        assert line.endswith(" s ago)")
+        assert requests[-1] == {"command": "state", "interfaces": ["IMotion"]}
+
+        daemon.state(["camera"], None, print_json=True)
+        assert json.loads(capsys.readouterr().out) == {"camera": {"ok": True, **reply}}
+        assert requests[-1] == {"command": "state"}
+    finally:
+        server.close()
+
+
+def test_state_leaves_out_modules_that_cannot_be_asked(daemon, capsys) -> None:
+    daemon.state(["camera", "nothing"], None, print_json=True)
+    assert json.loads(capsys.readouterr().out) == {}
+    daemon.state([], None)
+    assert capsys.readouterr().out == ""
+
+
+def test_state_of_an_older_pyobs_core(daemon, capsys) -> None:
+    def handler(request: dict[str, Any], uid: int | None) -> dict[str, Any]:
+        raise ValueError("Unknown command: 'state'")
+
+    server = ControlServer(daemon._control_socket("camera"), handler)
+    server.start()
+    try:
+        daemon.state([], None)
+        assert capsys.readouterr().out == "camera: Unknown command: 'state'\n"
+    finally:
+        server.close()

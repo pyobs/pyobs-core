@@ -660,6 +660,11 @@ class Application:
                 return {}
             case "stacks":
                 return diagnostics.stacks(self._loop)
+            case "state":
+                wanted = request.get("interfaces")
+                if wanted is not None and not (isinstance(wanted, list) and all(isinstance(i, str) for i in wanted)):
+                    raise ValueError('"interfaces" must be a list of interface names.')
+                return {"modules": self._module.control_state(wanted) if self._module is not None else []}
             case command:
                 raise ValueError(f"Unknown command: {command!r}")
 

@@ -24,6 +24,9 @@ Why:
 - **The socket never operates the instrument.** No general method calls: they would bypass the ACLs of the comm and be a
   second RPC system. Also no `start` (no process to ask), no `kill` (a hung module cannot be trusted to do it, stays
   with pyobsd) and no config reload (that is a restart).
+  - Amended 2026-12-09: reading the state a module already published (`comm.set_state`) is allowed, since it operates
+    nothing. Local access counts as admin, the comm ACLs don't apply to it. See
+    `2026-12-09-module-state-via-control-socket.md`. Method calls stay out.
 - **The socket runs in its own thread**, so it answers while the event loop is blocked.
 - **Restart by `os.execv` in the same process**, not by exiting. PID-file mode has nothing that would start the module
   again, and systemd would wait 10 s and count it as a failure. SIGTERM, SIGKILL and `systemctl` keep working as today.

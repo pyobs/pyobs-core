@@ -430,3 +430,6 @@ Implementation plans, checklist-style. Newest at the bottom.
 - [2026-12-03-module-control-socket.md](2026-12-03-module-control-socket.md): control socket for modules (`status`,
   `stop`, `restart`, `log_level`, `stacks`), restart in the same process, cooled cameras stay cold. **steps 1 to 4 implemented** (Repos:
   pyobs-core, pyobs-qhyccd, pyobs-asi, pyobs-fli, pyobs-flipro, pyobs-sbig)
+- [2026-12-09-module-state-via-control-socket.md](2026-12-09-module-state-via-control-socket.md): control socket command
+  `state` with the last published state per interface, `pyobsd state`, web-admin `api/state/`, roof row on the hub
+  card. **proposed** (Repos: pyobs-core, pyobs-web-admin, pyobs-web-client)

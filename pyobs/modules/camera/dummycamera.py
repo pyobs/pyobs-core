@@ -417,12 +417,16 @@ class DummyCamera(CoolingRampMixin, BaseCamera, IWindow, IBinning, ICooling, IGa
     async def _get_sensor_temperature(self) -> float | None:
         return self._cooling.temperatures["CCD"]
 
-    async def set_gain(self, gain: float, **kwargs: Any) -> None:
+    async def set_gain(self, gain: float, device: int = 0, **kwargs: Any) -> None:
+        if device != 0:
+            raise ValueError(f"Unknown gain device {device}, the camera has only device 0.")
         log.info("Setting gain to %.2f...", gain)
         self._gain = gain
         await self.comm.set_state(IGain, GainState(gain=self._gain, offset=self._gain_offset))
 
-    async def set_offset(self, offset: float, **kwargs: Any) -> None:
+    async def set_offset(self, offset: float, device: int = 0, **kwargs: Any) -> None:
+        if device != 0:
+            raise ValueError(f"Unknown gain device {device}, the camera has only device 0.")
         self._gain_offset = offset
         await self.comm.set_state(IGain, GainState(gain=self._gain, offset=self._gain_offset))
 

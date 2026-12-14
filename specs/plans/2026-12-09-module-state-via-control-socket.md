@@ -110,7 +110,9 @@ pyobs-web-client 0.20.1:
   `positioned`/`idle`/`tracking` -> open, `initializing`/`parking`/`slewing`/`aborting`/`calibrating` -> moving,
   `error` -> error (red), `unknown` -> unknown. The
   exact words per roof (for a dome `tracking` means following the telescope) are settled in step 3.
-- A value older than 5 min, or a roof module that is not running, shows as "unknown (N min ago)", not coloured.
+- A roof module that is not running or no longer listed shows as "unknown (N min ago)", not coloured, and so does a host
+  that was not read for 10 min. The age of the value itself is not used: a module publishes on change, so a roof that
+  has been parked for a day is fine (found on the phone, 2026-12-09).
 - Cached with the card (`pyobs_hub_cache`), validated on load like the other parts.
 
 ## Steps

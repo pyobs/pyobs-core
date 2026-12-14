@@ -36,7 +36,7 @@ from .IFitsHeaderBefore import FitsHeaderEntry, IFitsHeaderBefore
 from .IFlatField import IFlatField
 from .IFocuser import FocuserState, IFocuser
 from .IFocusModel import IFocusModel, OptimalFocusState
-from .IGain import GainState, IGain
+from .IGain import GainCapabilities, GainDevice, GainState, IGain
 from .IImageFormat import IImageFormat, ImageFormatCapabilities, ImageFormatState
 from .IImageType import IImageType, ImageTypeState
 from .IMode import IMode, ModeCapabilities, ModeState
@@ -129,6 +129,8 @@ __all__ = [
     "FocuserState",
     "IGain",
     "GainState",
+    "GainCapabilities",
+    "GainDevice",
     "IImageFormat",
     "ImageFormatCapabilities",
     "ImageFormatState",

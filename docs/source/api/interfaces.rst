@@ -363,6 +363,22 @@ GainState
    :show-inheritance:
    :undoc-members:
 
+GainCapabilities
+~~~~~~~~~~~~~~~~
+
+.. autoclass:: pyobs.interfaces.IGain.GainCapabilities
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+GainDevice
+~~~~~~~~~~
+
+.. autoclass:: pyobs.interfaces.IGain.GainDevice
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 IImageFormat
 ^^^^^^^^^^^^
 

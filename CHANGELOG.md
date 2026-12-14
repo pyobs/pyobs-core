@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries were converted from the former CHANGELOG.rst.
 
+## [Unreleased]
+
+### Added
+
+- `IGain`: `set_gain` and `set_offset` have a new argument `device` (an index, default 0) for cameras with more than one
+  gain, e.g. the two converters of the FLI Kepler. A module lists its gains in the new `GainCapabilities` (one
+  `GainDevice` with a label and the allowed values per device, the list index is the device); a module without
+  capabilities has one gain, device 0. `GainState` has a new field `gains` with the gains of all devices (empty means
+  device 0 only), `gain` and `offset` stay those of device 0. The `IGain` version is not changed: a call without
+  `device` and a state without `gains` work as before. A module that ignores `device` sets its only gain when a client
+  asks for device 1, so clients should read the capabilities first. Implementers should raise `ValueError` for a device
+  they do not have; `DummyCamera` does.
+
 ## [2.40.0] - 2026-12-09
 
 ### Added

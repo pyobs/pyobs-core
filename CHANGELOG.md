@@ -7,14 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries were converted from the former CHANGELOG.rst.
 
-## [Unreleased]
+## [2.42.0] - 2026-12-16
 
 ### Added
 
 - `GainState` has a new field `offsets` with the offsets of all devices by index (empty means device 0 only), like
   `gains`. `offset` stays the offset of device 0. A camera with several gains, e.g. the FLI Kepler with one black level
   per converter, can now publish one offset per gain; `set_offset(offset, device)` sets the one of that device. The
-  `IGain` version is not changed. Planned for 2.42.0.
+  `IGain` version is not changed.
 
 ## [2.41.0] - 2026-12-14
 

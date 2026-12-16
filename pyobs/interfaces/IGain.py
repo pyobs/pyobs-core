@@ -28,6 +28,7 @@ class GainState:
     gain: float  # of device 0
     offset: float  # of device 0
     gains: list[float] = field(default_factory=list)  # gains of all devices by index, empty means device 0 only
+    offsets: list[float] = field(default_factory=list)  # offsets of all devices by index, empty means device 0 only
     time: Time = field(default_factory=Time.now)
 
 
@@ -44,7 +45,8 @@ class IGain(Interface, metaclass=ABCMeta):
         """Set the camera gain.
 
         A camera with more than one gain publishes a :class:`GainCapabilities` with one entry per gain, the index in
-        its list is the device. Without capabilities a camera has one gain, device 0.
+        its list is the device. Without capabilities a camera has one gain, device 0. Such a camera may also
+        have one offset per gain, see :meth:`set_offset`.
 
         Args:
             gain: New camera gain.
@@ -58,6 +60,9 @@ class IGain(Interface, metaclass=ABCMeta):
     @abstractmethod
     async def set_offset(self, offset: float, device: int = 0, **kwargs: Any) -> None:
         """Set the camera offset.
+
+        A camera with more than one gain may have one offset per gain, the device is the index of the gain the offset
+        belongs to. :class:`GainState` publishes them in ``offsets``.
 
         Args:
             offset: New camera offset.

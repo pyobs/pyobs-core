@@ -22,6 +22,7 @@ def make_camera() -> DummyCamera:
 def test_gain_state_without_gains_still_constructs() -> None:
     state = GainState(gain=10.0, offset=0.0)
     assert state.gains == []
+    assert state.offsets == []
 
 
 def test_capabilities_are_part_of_the_interface() -> None:
@@ -81,6 +82,13 @@ def test_state_roundtrip_with_gains() -> None:
     assert (restored.gain, restored.offset) == (16.5, 15680.0)
 
 
+def test_state_roundtrip_with_offsets() -> None:
+    state = GainState(gain=16.5, offset=15680.0, gains=[16.5, 2.8], offsets=[15680.0, 1200.0])
+    restored = _xml_to_dataclass(_dataclass_to_xml(state), GainState)
+    assert restored.offsets == [15680.0, 1200.0]
+    assert (restored.gain, restored.offset, restored.gains) == (16.5, 15680.0, [16.5, 2.8])
+
+
 def test_state_from_an_old_module_has_no_gains() -> None:
     @dataclasses.dataclass
     class OldGainState:
@@ -90,6 +98,7 @@ def test_state_from_an_old_module_has_no_gains() -> None:
     xml = _dataclass_to_xml(OldGainState(gain=1.0, offset=2.0))
     restored = _xml_to_dataclass(xml, GainState)
     assert (restored.gain, restored.offset, restored.gains) == (1.0, 2.0, [])
+    assert restored.offsets == []
 
 
 def test_state_with_gains_read_by_an_old_client_ignores_them() -> None:

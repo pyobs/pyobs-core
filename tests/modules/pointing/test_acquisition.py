@@ -188,6 +188,57 @@ async def test_acquire_succeeds_within_tolerance() -> None:
 
 
 @pytest.mark.asyncio
+async def test_acquire_adds_pointing_measurement_when_converged() -> None:
+    acq = make_acquisition(tolerance=10.0)
+    camera = make_camera()
+    telescope = make_telescope("altaz")
+    telescope.add_pointing_measurement = AsyncMock()
+    wire_comm(acq, camera, telescope)
+    acq._vfs = MagicMock()
+    acq._vfs.read_image = AsyncMock(return_value=make_image(distance_arcsec=1.0))
+    acq._comm.set_state = AsyncMock()
+
+    await acq._acquire(1.0)
+
+    telescope.add_pointing_measurement.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_acquire_does_not_add_pointing_measurement_when_not_converged() -> None:
+    apply = AsyncMock(spec=ApplyOffsets)
+    apply.return_value = OffsetResult(applied=True, frame=OffsetFrame.ALT_AZ, lon=1.0, lat=2.0)
+    acq = make_acquisition(apply=apply, tolerance=1.0, max_offset=100.0, oneshot=True)
+    camera = make_camera()
+    telescope = make_telescope("altaz")
+    telescope.add_pointing_measurement = AsyncMock()
+    wire_comm(acq, camera, telescope)
+    acq._vfs = MagicMock()
+    acq._vfs.read_image = AsyncMock(return_value=make_image(distance_arcsec=10.0))  # outside tolerance
+    acq._comm.set_state = AsyncMock()
+
+    await acq._acquire(1.0)
+
+    telescope.add_pointing_measurement.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_acquire_ignores_failing_pointing_measurement() -> None:
+    acq = make_acquisition(tolerance=10.0)
+    camera = make_camera()
+    telescope = make_telescope("altaz")
+    telescope.add_pointing_measurement = AsyncMock(side_effect=RuntimeError("boom"))
+    wire_comm(acq, camera, telescope)
+    acq._vfs = MagicMock()
+    acq._vfs.read_image = AsyncMock(return_value=make_image(distance_arcsec=1.0))
+    acq._comm.set_state = AsyncMock()
+
+    result = await acq._acquire(1.0)
+
+    assert result.offset_frame == OffsetFrame.ALT_AZ
+    telescope.add_pointing_measurement.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_acquire_raises_when_offset_too_large() -> None:
     acq = make_acquisition(tolerance=1.0, max_offset=10.0)
     camera = make_camera()

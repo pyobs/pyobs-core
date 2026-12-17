@@ -21,6 +21,7 @@ from pyobs.interfaces import (
     IOffsetsRaDec,
     IPointingAltAz,
     IPointingRaDec,
+    IPointingSeries,
     IRunning,
     OffsetFrame,
     RaDecOffsetState,
@@ -191,6 +192,7 @@ class Acquisition(BasePointing, CameraSettingsMixin, IAcquisition):
             if osd.distance < self._tolerance:
                 # we're finished!
                 log.info("Target successfully acquired.")
+                await self._add_pointing_measurement()
                 return await self._create_log_and_return()
 
             # abort?
@@ -223,6 +225,16 @@ class Acquisition(BasePointing, CameraSettingsMixin, IAcquisition):
 
         # could not acquire target
         raise exc.AcquisitionError("Could not acquire target within given tolerance.")
+
+    async def _add_pointing_measurement(self) -> None:
+        """If the telescope implements IPointingSeries, let it record the converged pointing (e.g. raw axis offsets
+        for a pointing model). Failures are logged and do not affect the acquisition."""
+        try:
+            async with self.safe_proxy(self._telescope, IPointingSeries) as telescope:
+                if telescope:
+                    await telescope.add_pointing_measurement()
+        except Exception as e:
+            log.warning("Could not add pointing measurement: %s", e)
 
     async def _get_offsets(self) -> tuple[OffsetFrame | None, float | None, float | None]:
         """Fetch the telescope's current RA/Dec or Alt/Az offset, whichever it supports.

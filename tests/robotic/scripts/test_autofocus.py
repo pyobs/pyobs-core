@@ -157,7 +157,7 @@ async def test_run_stops_telescope_in_finally() -> None:
 
 def test_estimate_duration_falls_back_without_capabilities() -> None:
     script = make_script(count=3, exposure_time=2.0)
-    assert script.estimate_duration(None) == 3 * 2.0 + 60.0
+    assert script.estimate_duration(None) == 8 * (2.0 + 5.0) + 60.0
 
 
 def test_estimate_duration_uses_real_slew_rate_when_available() -> None:
@@ -170,8 +170,8 @@ def test_estimate_duration_uses_real_slew_rate_when_available() -> None:
     slew_time = telescope_capability.estimate_slew_time_s()
     assert slew_time is not None
 
-    assert duration == 3 * 2.0 + slew_time
-    assert duration != 3 * 2.0 + 60.0  # sanity: the real rate actually changed the estimate
+    assert duration == 8 * (2.0 + 5.0) + slew_time
+    assert duration != 8 * (2.0 + 5.0) + 60.0  # sanity: the real rate actually changed the estimate
 
 
 def test_estimate_duration_falls_back_when_telescope_module_not_matched() -> None:
@@ -181,7 +181,7 @@ def test_estimate_duration_falls_back_when_telescope_module_not_matched() -> Non
     )
     data = TaskData(task=MagicMock(), instrument_capabilities=capabilities)
 
-    assert script.estimate_duration(data) == 3 * 2.0 + 60.0
+    assert script.estimate_duration(data) == 8 * (2.0 + 5.0) + 60.0
 
 
 def test_estimate_duration_uses_dome_rotate_time_when_slower() -> None:
@@ -193,7 +193,7 @@ def test_estimate_duration_uses_dome_rotate_time_when_slower() -> None:
 
     duration = script.estimate_duration(data)
 
-    assert duration == 3 * 2.0 + dome_capability.estimate_rotate_time_s()
+    assert duration == 8 * (2.0 + 5.0) + dome_capability.estimate_rotate_time_s()
 
 
 def test_estimate_duration_uses_roof_open_close_time_when_slower() -> None:
@@ -205,4 +205,20 @@ def test_estimate_duration_uses_roof_open_close_time_when_slower() -> None:
 
     duration = script.estimate_duration(data)
 
-    assert duration == 3 * 2.0 + 90.0
+    assert duration == 8 * (2.0 + 5.0) + 90.0
+
+
+def test_estimate_duration_overhead_per_step_is_configurable() -> None:
+    script = make_script(count=3, exposure_time=2.0, overhead_per_step=1.5)
+    assert script.estimate_duration(None) == 8 * (2.0 + 1.5) + 60.0
+
+
+def test_estimate_duration_without_overhead() -> None:
+    script = make_script(count=3, exposure_time=2.0, overhead_per_step=0.0)
+    assert script.estimate_duration(None) == 8 * 2.0 + 60.0
+
+
+def test_estimate_duration_counts_both_sides_of_the_series_plus_final_image() -> None:
+    # count=5 means 11 series images (5 on each side of the guess) plus the final image
+    script = make_script(count=5, exposure_time=2.0, overhead_per_step=5.0)
+    assert script.estimate_duration(None) == 12 * (2.0 + 5.0) + 60.0

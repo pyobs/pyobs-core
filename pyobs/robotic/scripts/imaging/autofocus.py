@@ -30,9 +30,19 @@ class AutoFocusScript(Script):
     roof: Annotated[str | None, IRoof] = Field(
         default=None, description="Name of the roof module, if the site has a plain open/close roof (omit for a dome)."
     )
-    count: int = Field(default=5, description="Number of focus steps to take in the series.")
+    count: int = Field(
+        default=5,
+        description="Number of images on each side of the initial guess (the series takes 2*count+1 images).",
+    )
     step: float = Field(default=0.1, description="Focus step size.")
     exposure_time: float = Field(default=2.0, description="Exposure time in seconds for each focus step.")
+    overhead_per_step: float = Field(
+        default=5.0,
+        description=(
+            "Estimated time in seconds per image on top of the exposure (readout, focus move, analysis), "
+            "used only for the duration estimate."
+        ),
+    )
 
     async def can_run(self, data: TaskData | None) -> bool:
         """Whether this config can currently run.
@@ -99,6 +109,9 @@ class AutoFocusScript(Script):
 
         Telescope and dome/roof move in parallel, so time-to-ready is the slowest of the three,
         not their sum -- falls back to the flat 60.0 fudge only when none yields a real estimate.
+        The series takes 2*count+1 images, followed by one final image at the best focus; each costs its
+        exposure plus `overhead_per_step` (readout, focus move, analysis). Extra images that the focus
+        series may add when the minimum lies at its edge are not counted.
         """
         capabilities = data.instrument_capabilities if data is not None else None
         telescope = capabilities.telescope(self.telescope) if capabilities is not None else None
@@ -109,7 +122,8 @@ class AutoFocusScript(Script):
         roof_time = roof.open_close_time_s if roof is not None else None
 
         times = [t for t in (slew_time, rotate_time, roof_time) if t is not None]
-        return self.count * self.exposure_time + (max(times) if times else 60.0)
+        images = 2 * self.count + 1 + 1
+        return images * (self.exposure_time + self.overhead_per_step) + (max(times) if times else 60.0)
 
 
 __all__ = ["AutoFocusScript"]

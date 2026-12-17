@@ -556,6 +556,11 @@ class FocusModel(Module, IFocusModel):
         if sender != self._filter_wheel or not isinstance(event, FilterChangedEvent):
             return False
 
+        # disabled?
+        if not self._enabled:
+            log.debug("Detected filter change to %s, but focus model is disabled.", event.filter)
+            return False
+
         # log and change
         try:
             log.info("Detected filter change to %s, adjusting focus...", event.filter)

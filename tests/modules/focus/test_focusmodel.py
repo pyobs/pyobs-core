@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from pyobs.events import FilterChangedEvent
 from pyobs.interfaces import (
     IFocusModel,
     ITemperatures,
@@ -155,3 +156,34 @@ async def test_update_publishes_state_every_iteration(mocker) -> None:
     interface, state = fm._comm.set_state.await_args[0]
     assert interface is IFocusModel
     assert state.focus == 5.0
+
+
+def _filter_change_model(enabled: bool) -> tuple[FocusModel, AsyncMock]:
+    fm = FocusModel(
+        weather=_weather_mock(5.0),
+        model="temp",
+        filter_wheel="wheel",
+        filter_offsets={"clear": 0.0},
+        enabled=enabled,
+    )
+    set_optimal = AsyncMock()
+    fm._set_optimal_focus = set_optimal  # type: ignore[method-assign]
+    return fm, set_optimal
+
+
+@pytest.mark.asyncio
+async def test_filter_change_sets_focus_when_enabled() -> None:
+    fm, set_optimal = _filter_change_model(enabled=True)
+
+    assert await fm._on_filter_changed(FilterChangedEvent("clear"), "wheel") is True
+
+    set_optimal.assert_awaited_once_with("clear")
+
+
+@pytest.mark.asyncio
+async def test_filter_change_does_not_set_focus_when_disabled() -> None:
+    fm, set_optimal = _filter_change_model(enabled=False)
+
+    assert await fm._on_filter_changed(FilterChangedEvent("clear"), "wheel") is False
+
+    set_optimal.assert_not_awaited()

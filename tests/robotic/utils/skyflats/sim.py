@@ -112,6 +112,7 @@ class SimCamera:
         # failure injection
         self.fail_on_frame: int | None = None  # raise GrabImageError when this many frames exist
         self.saturated = False  # always return a saturated frame
+        self.dark = False  # always return a frame at bias level
 
     async def set_exposure_time(self, exptime: float, **kwargs: Any) -> None:
         self.exptime = exptime
@@ -133,6 +134,8 @@ class SimCamera:
             raise exc.GrabImageError("simulated camera failure")
         t_mid = self.clock.t + self.exptime / 2.0
         if self.image_type == ImageType.BIAS or self.exptime == 0.0:
+            median = self.bias
+        elif self.dark:
             median = self.bias
         elif self.saturated:
             median = SATURATION

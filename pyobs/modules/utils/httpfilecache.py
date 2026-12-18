@@ -13,6 +13,16 @@ from pyobs.utils.cache import DataCache
 log = logging.getLogger(__name__)
 
 
+class _AccessLogToDebug(logging.Filter):
+    """Lowers aiohttp's per-request access log lines from INFO to DEBUG."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno == logging.INFO:
+            record.levelno = logging.DEBUG
+            record.levelname = "DEBUG"
+        return True
+
+
 class HttpFileCache(Module):
     """A file cache based on a HTTP server."""
 
@@ -42,6 +52,11 @@ class HttpFileCache(Module):
         self._cache_size = cache_size
         self._max_file_size = max_file_size * 1024 * 1024
         self._token = token
+
+        # aiohttp logs every request at INFO, move that to DEBUG
+        access_log = logging.getLogger("aiohttp.access")
+        if not any(isinstance(f, _AccessLogToDebug) for f in access_log.filters):
+            access_log.addFilter(_AccessLogToDebug())
 
         # define web server
         self._app = web.Application(client_max_size=self._max_file_size)
@@ -140,7 +155,7 @@ class HttpFileCache(Module):
         data = self._cache[filename]
 
         # send it
-        log.info("Serving file %s.", filename)
+        log.debug("Serving file %s.", filename)
         return web.Response(body=data, headers={"Access-Control-Allow-Origin": "*"})
 
     async def upload_handler(self, request: web.Request) -> web.Response:

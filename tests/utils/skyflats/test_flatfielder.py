@@ -56,7 +56,7 @@ def make_flatfielder(functions: str | dict = "5.0", observer: MagicMock | None =
 def test_init_defaults_test_and_counts_frame() -> None:
     ff = make_flatfielder()
     assert ff._test_frame == (45, 45, 10, 10)
-    assert ff._counts_frame == (25, 25, 75, 75)
+    assert ff._counts_frame == (25, 25, 50, 50)
     assert ff._state == FlatFielder.State.INIT
 
 
@@ -376,7 +376,10 @@ async def test_testing_transitions_to_running_when_good() -> None:
 
     ff._set_window.assert_awaited_once_with("camera", testing=True)
     ff._take_image.assert_awaited_once_with("camera", broadcast=False)
-    ff._analyse_image.assert_awaited_once_with("test.fits")
+    ff._analyse_image.assert_awaited_once()
+    args = ff._analyse_image.await_args.args
+    assert args[0] == "test.fits"
+    assert args[2] == 2.0  # exposure time that was used
     assert ff._state == FlatFielder.State.RUNNING
 
 

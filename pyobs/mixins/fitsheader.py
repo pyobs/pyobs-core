@@ -536,9 +536,29 @@ class FocuserHeaderMixin:
     """For IFocuser modules: contributes FOCUS/FOCOFF from the module's own last-published state,
     so drivers don't have to hand-roll get_fits_header_before just for this. Cooperative -- chains
     to a get_fits_header_before elsewhere in the MRO if one exists (e.g. a FilterHeaderMixin on a
-    combo focuser/filter device), otherwise starts from an empty header."""
+    combo focuser/filter device), otherwise starts from an empty header.
+
+    The keyword names can be changed, e.g. for a second focuser (camera-side, say) that would
+    otherwise overwrite the telescope's FOCUS/FOCOFF in the same image."""
 
     __module__ = "pyobs.mixins"
+
+    # class-level defaults, so a module whose __init__ doesn't reach this mixin's __init__ still works
+    _focus_header: str = "FOCUS"
+    _focus_offset_header: str = "FOCOFF"
+
+    def __init__(
+        self, *args: Any, focus_header: str = "FOCUS", focus_offset_header: str = "FOCOFF", **kwargs: Any
+    ) -> None:
+        """Initialize the mixin.
+
+        Args:
+            focus_header: FITS keyword for the focus value [mm].
+            focus_offset_header: FITS keyword for the focus offset [mm].
+        """
+        super().__init__(*args, **kwargs)
+        self._focus_header = focus_header
+        self._focus_offset_header = focus_offset_header
 
     async def get_fits_header_before(
         self, namespaces: list[str] | None = None, **kwargs: Any
@@ -548,8 +568,8 @@ class FocuserHeaderMixin:
         module = cast(Module, self)
         state = module.comm.get_own_state(IFocuser) if module._comm is not None else None
         if state is not None:
-            hdr["FOCUS"] = FitsHeaderEntry(state.focus, "Focus value [mm]")
-            hdr["FOCOFF"] = FitsHeaderEntry(state.focus_offset, "Focus offset [mm]")
+            hdr[self._focus_header] = FitsHeaderEntry(state.focus, "Focus value [mm]")
+            hdr[self._focus_offset_header] = FitsHeaderEntry(state.focus_offset, "Focus offset [mm]")
 
         return hdr
 

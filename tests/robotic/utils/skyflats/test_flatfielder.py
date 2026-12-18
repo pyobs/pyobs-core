@@ -1,0 +1,392 @@
+"""Characterization tests for FlatFielder (phase 0 of specs/plans/2026-12-18-flatfielder-improvements.md).
+
+Most tests pin the behavior as it is today, so the later phases can change it on purpose. Tests marked
+``xfail(strict=True)`` describe the behavior a later phase should deliver; the marker is removed in that phase.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from pyobs.interfaces import WindowCapabilities
+from pyobs.robotic.utils.skyflats import FlatFielder
+from pyobs.utils import exceptions as exc
+from pyobs.utils.enums import ImageType
+from tests.robotic.utils.skyflats.sim import Sim, Sky, make_sim
+
+State = FlatFielder.State
+
+DUSK_RATE = -0.2 / 60.0  # degrees per second
+DAWN_RATE = 0.2 / 60.0
+
+
+def dusk(dip: tuple[float, float, float] | None = None) -> Sky:
+    return Sky(h0=-2.0, rate=DUSK_RATE, dip=dip)
+
+
+def dawn() -> Sky:
+    return Sky(h0=-6.5, rate=DAWN_RATE)
+
+
+def is_subsequence(wanted: list[State], states: list[State]) -> bool:
+    it = iter(states)
+    return all(any(s == w for s in it) for w in wanted)
+
+
+# ── normal runs ─────────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_dusk_run_goes_through_all_states(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk())
+
+    states = await sim.run(count=3)
+
+    assert is_subsequence([State.WAITING, State.TESTING, State.RUNNING, State.FINISHED], states)
+    assert states[-1] == State.FINISHED
+    assert sim.ff.image_count == 3
+
+
+@pytest.mark.asyncio
+async def test_dawn_run_goes_through_all_states(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dawn())
+
+    states = await sim.run(count=3)
+
+    assert is_subsequence([State.WAITING, State.TESTING, State.RUNNING, State.FINISHED], states)
+    assert sim.ff.image_count == 3
+
+
+@pytest.mark.asyncio
+async def test_running_frames_are_broadcast_and_test_frames_are_not(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk())
+
+    await sim.run(count=3)
+
+    assert len(sim.test_frames) > 0
+    assert len(sim.flat_frames) >= 3
+    # the flat frames hold the full window, the test frames the test window
+    assert all(f.window is not None for f in sim.camera.frames if f.image_type is not None)
+
+
+@pytest.mark.asyncio
+async def test_running_exposure_times_stay_inside_min_max(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk())
+
+    await sim.run(count=5)
+
+    assert all(0.5 <= f.exptime <= 5.0 for f in sim.flat_frames)
+
+
+@pytest.mark.asyncio
+async def test_running_frames_reach_target_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk())
+
+    await sim.run(count=5)
+
+    # allowed_offset_frac is 0.2 by default
+    assert all(abs(f.median - 30000.0) / 30000.0 < 0.2 for f in sim.flat_frames[-3:])
+
+
+@pytest.mark.asyncio
+async def test_bias_is_taken_before_the_flats(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk())
+
+    await sim.run(count=2)
+
+    assert sim.ff._bias_level == sim.camera.bias
+    assert sim.camera.frames[0].exptime == 0.0
+
+
+# ── wrong model ─────────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_model_five_times_too_long_still_converges(monkeypatch: pytest.MonkeyPatch) -> None:
+    # observed on MONET/N: the copied model predicted 3 to 4 times too long
+    sim = make_sim(monkeypatch, dusk(), model_scale=5.0)
+
+    states = await sim.run(count=3)
+
+    assert states[-1] == State.FINISHED
+    assert sim.ff.image_count == 3
+
+
+@pytest.mark.asyncio
+async def test_model_five_times_too_short_still_converges(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk(), model_scale=0.2)
+
+    states = await sim.run(count=3)
+
+    assert states[-1] == State.FINISHED
+    assert sim.ff.image_count == 3
+
+
+@pytest.mark.asyncio
+async def test_cloud_dip_during_testing_is_followed(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk(dip=(200.0, 400.0, 2.0)))
+
+    states = await sim.run(count=3)
+
+    assert states[-1] == State.FINISHED
+    assert sim.ff.image_count == 3
+
+
+@pytest.mark.xfail(strict=True, reason="phase 3: adaptive sleep, today it takes one test frame every 12 s")
+@pytest.mark.asyncio
+async def test_testing_phase_needs_few_frames_when_model_is_far_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk(), model_scale=5.0)
+
+    await sim.run(count=3)
+
+    assert len(sim.test_frames) <= 12
+
+
+# ── missed window ───────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_dusk_start_too_late_finishes_without_exposing(monkeypatch: pytest.MonkeyPatch) -> None:
+    # sky is already far too dark: optimal exposure time is above 2 * max_exptime
+    sim = make_sim(monkeypatch, Sky(h0=-8.0, rate=DUSK_RATE))
+
+    states = await sim.run(count=3)
+
+    assert states == [State.FINISHED]
+    assert sim.camera.frames == []
+
+
+@pytest.mark.asyncio
+async def test_dawn_start_too_late_finishes_without_exposing(monkeypatch: pytest.MonkeyPatch) -> None:
+    # sky is already far too bright: optimal exposure time is below 0.5 * min_exptime
+    sim = make_sim(monkeypatch, Sky(h0=-1.0, rate=DAWN_RATE))
+
+    states = await sim.run(count=3)
+
+    assert states == [State.FINISHED]
+    assert sim.camera.frames == []
+
+
+@pytest.mark.asyncio
+async def test_window_passing_during_running_finishes_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    # ask for far more flats than fit before the exposure time passes max_exptime at dusk
+    sim = make_sim(monkeypatch, dusk())
+
+    states = await sim.run(count=10_000)
+
+    assert states[-1] == State.FINISHED
+    assert 0 < sim.ff.image_count < 10_000
+
+
+# ── bad frames and errors ───────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_saturated_test_frames_never_finish_on_their_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    # known gap (issue 7): constant saturated frames loop until the module timeout
+    sim = make_sim(monkeypatch, dusk())
+    sim.camera.saturated = True
+
+    states = await sim.run(count=3, max_steps=100)
+
+    assert State.FINISHED not in states
+    assert State.RUNNING not in states
+
+
+@pytest.mark.xfail(strict=True, reason="phase 3: model-based exit from TESTING")
+@pytest.mark.asyncio
+async def test_saturated_test_frames_end_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk())
+    sim.camera.saturated = True
+
+    states = await sim.run(count=3, max_steps=100)
+
+    assert states[-1] == State.FINISHED
+
+
+@pytest.mark.asyncio
+async def test_camera_error_propagates_and_keeps_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk())
+    states = await sim.run(count=3, max_steps=3)  # INIT, WAITING...
+    assert State.FINISHED not in states
+    sim.camera.fail_on_frame = len(sim.camera.frames)
+
+    with pytest.raises(exc.GrabImageError):
+        await sim.run(count=3)
+
+    assert sim.ff._state != State.FINISHED
+
+
+@pytest.mark.asyncio
+async def test_unreadable_image_is_not_counted(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk())
+    await sim.run(count=3, max_steps=1)  # INIT
+    sim.read_none = True
+
+    result = await sim.ff._analyse_image("frame0000.fits")
+
+    assert result is False
+    assert sim.ff.image_count == 0
+
+
+# ── _analyse_image and _calc_new_exptime ────────────────────────────────────
+
+
+def calc(sim: Sim, exptime: float, median: float, bias: float = 0.0, target: float = 30000.0) -> float:
+    sim.ff._exptime = exptime
+    sim.ff._median = median
+    sim.ff._bias_level = bias
+    sim.ff._target_count = target
+    sim.ff._calc_new_exptime()
+    return sim.ff._exptime
+
+
+def test_calc_new_exptime_scales_with_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk())
+
+    assert calc(sim, 1.0, 15000.0) == pytest.approx(2.0)
+    assert calc(sim, 1.0, 60000.0) == pytest.approx(0.5)
+    assert calc(sim, 1.0, 30000.0) == pytest.approx(1.0)
+
+
+def test_calc_new_exptime_subtracts_bias(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk())
+
+    # (30000 - 1000) / (15000 - 1000)
+    assert calc(sim, 1.0, 15000.0, bias=1000.0) == pytest.approx(29000.0 / 14000.0)
+
+
+def test_calc_new_exptime_limits_factor_to_ten_and_a_tenth(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk())
+
+    assert calc(sim, 1.0, 100.0) == pytest.approx(10.0)
+    assert calc(sim, 1.0, 65535.0, target=1000.0) == pytest.approx(0.1)
+
+
+def test_calc_new_exptime_at_or_below_bias_increases_by_ten(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk())
+
+    assert calc(sim, 1.0, 500.0, bias=500.0) == pytest.approx(10.0)
+    assert calc(sim, 1.0, 100.0, bias=500.0) == pytest.approx(10.0)
+
+
+@pytest.mark.asyncio
+async def test_too_few_counts_keep_the_exposure_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk())
+    await sim.run(count=3, max_steps=1)  # INIT
+    await sim.camera.set_exposure_time(0.001)
+    filename = await sim.camera.grab_data(broadcast=False)  # about bias level, far below min_counts
+    sim.ff._exptime = 1.0
+    sim.ff._min_counts = 5000
+
+    result = await sim.ff._analyse_image(filename)
+
+    assert result is False
+    assert sim.ff._exptime == 1.0
+
+
+@pytest.mark.asyncio
+async def test_off_target_frame_is_rejected_but_exposure_time_is_updated(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk())
+    await sim.run(count=3, max_steps=1)  # INIT
+    await sim.camera.set_exposure_time(0.5)
+    await sim.camera.set_image_type(ImageType.SKYFLAT)
+    filename = await sim.camera.grab_data(broadcast=False)
+    sim.ff._exptime = 0.5
+
+    result = await sim.ff._analyse_image(filename)
+
+    assert result is False  # frame is far from the target
+    assert sim.ff._exptime != 0.5  # but the next exposure time was calculated from it
+
+
+# ── callback ────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_callback_is_called_once_per_counted_flat_except_the_last(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk())
+
+    await sim.run(count=4)
+
+    # the last flat finishes the run before the callback is reached
+    assert sim.callback.await_count == 3
+
+
+@pytest.mark.asyncio
+async def test_callback_gets_next_exposure_time_and_target_counts_known_bug(monkeypatch: pytest.MonkeyPatch) -> None:
+    # known bug (issue 1): exptime is the next one and counts is the target, not what was measured
+    sim = make_sim(monkeypatch, dusk())
+
+    await sim.run(count=4)
+
+    for call, frame in zip(sim.callback.await_args_list, sim.flat_frames, strict=False):
+        assert call.kwargs["counts"] == 30000.0
+        assert call.kwargs["exptime"] != frame.exptime or frame.median == 30000.0
+
+
+@pytest.mark.xfail(strict=True, reason="phase 1: callback gets used exposure time and measured counts")
+@pytest.mark.asyncio
+async def test_callback_gets_used_exposure_time_and_measured_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk())
+
+    await sim.run(count=4)
+
+    for call, frame in zip(sim.callback.await_args_list, sim.flat_frames, strict=False):
+        assert call.kwargs["exptime"] == pytest.approx(frame.exptime)
+        assert call.kwargs["counts"] == pytest.approx(frame.median)
+
+
+# ── abort ───────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_abort_sets_the_event_and_sleep_returns_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk())
+    await sim.run(count=3, max_steps=2)  # INIT, then still WAITING
+    assert sim.ff._state == State.WAITING
+    sleeps_before = len(sim.sleeps)
+
+    await sim.ff.abort()
+    await sim.ff("telescope", "camera", count=3)
+
+    assert sim.ff._abort.is_set()
+    assert len(sim.sleeps) == sleeps_before  # no sleep happened
+
+
+@pytest.mark.xfail(strict=True, reason="phase 1: reset() clears the abort event")
+@pytest.mark.asyncio
+async def test_reset_clears_the_abort_event(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk())
+    await sim.ff.abort()
+
+    await sim.ff.reset()
+
+    assert not sim.ff._abort.is_set()
+
+
+@pytest.mark.asyncio
+async def test_reset_returns_to_init_and_clears_counters(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk())
+    await sim.run(count=2)
+
+    await sim.ff.reset()
+
+    assert sim.ff._state == State.INIT
+    assert sim.ff.image_count == 0
+    assert sim.ff.total_exptime == 0
+
+
+# ── small bugs (issue 9) ────────────────────────────────────────────────────
+
+
+@pytest.mark.xfail(strict=True, reason="phase 1: _set_window uses width for top")
+@pytest.mark.asyncio
+async def test_test_window_top_uses_height(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk(), test_frame=(10, 20, 50, 50))
+    # non-square sensor: 4096 wide, 2048 high
+    sim.camera.get_capabilities = lambda interface: WindowCapabilities(0, 0, 4096, 2048)  # type: ignore[method-assign]
+
+    await sim.ff._set_window("camera", testing=True)
+
+    assert sim.camera.window == (409, 409, 2048, 1024)  # top = 20 % of 2048

@@ -7,6 +7,7 @@ from pyobs.events import BadWeatherEvent, Event, RoofClosingEvent
 from pyobs.interfaces import (
     BinningState,
     FilterState,
+    FlatFieldCapabilities,
     IBinning,
     ICamera,
     IFilters,
@@ -111,6 +112,16 @@ class FlatField(Module, IFlatField, IBinning, IFilters):
         if self._comm:
             await self.comm.register_event(BadWeatherEvent, self._abort_weather)
             await self.comm.register_event(RoofClosingEvent, self._abort_weather)
+
+        # publish the exposure-time functions and limits, so that schedulers do not need their own copy
+        await self.comm.set_capabilities(
+            IFlatField,
+            FlatFieldCapabilities(
+                functions=self._flat_fielder.functions,
+                min_exptime=self._flat_fielder.min_exptime,
+                max_exptime=self._flat_fielder.max_exptime,
+            ),
+        )
 
         # publish initial states
         await self.comm.set_state(IBinning, BinningState(x=self._binning[0], y=self._binning[1]))

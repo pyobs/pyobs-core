@@ -132,10 +132,17 @@ defined state without an infinite loop, and no RUNNING exposure is outside min/m
 
 PR 4. Behavior change for the archive: off-target flats are no longer broadcast.
 
+**Skipped (decided 2026-12-18).** The event cannot come from the `FlatField` module: `ImageWriter`, `Pipeline` and
+`Seeing` drop `NewImageEvent`s whose sender is not in their `sources` list (for example `sources: kl4040` in
+`pyobs-monet/config/north/monet/imagewriter.yaml`), so no flat would be written or archived until every station adds
+the flat-field module there. Left as it is: every flat is broadcast, off-target flats reach the archive.
+
+Option if it is wanted later: a new optional camera interface that broadcasts a given filename, implemented once in
+`BaseCamera`. The sender stays the camera, so no station config changes. Cameras without it keep broadcasting every
+flat. Original items, not done:
+
 - [ ] RUNNING takes frames with `broadcast=False`, analyses, and sends `NewImageEvent(filename, ImageType.SKYFLAT)`
-      only for good frames. `grab_data` broadcasts through `BaseCamera` (`modules/camera/basecamera.py:461`); the
-      event itself is a plain `NewImageEvent`, so the `FlatField` module can send it. **[i]** the archive and
-      pipeline only act on that event; check.
+      only for good frames.
 - [ ] `FlatFielder` gets a callback or a coroutine to send it, because it holds no `comm`.
 - [ ] Rejected frames stay on the file server, unarchived. Log their filenames.
 
@@ -145,14 +152,19 @@ Done when: a frame with `frac > allowed_offset_frac` produces no `NewImageEvent`
 
 PR 5. Interface change in `IFlatField`.
 
-- [ ] `FlatFieldCapabilities` dataclass (`functions`, `min_exptime`, `max_exptime`), `IFlatField.capabilities =
-      FlatFieldCapabilities`, like `WindowCapabilities` in `IWindow`.
-- [ ] `FlatField` advertises them from its `flat_fielder` config (single source of truth).
-- [ ] `SkyFlatsScript.run` reads them with `get_capabilities(IFlatField)` for `Scheduler`. The script's own
-      `functions`, `min_exptime`, `max_exptime` stay as optional override; the latter two become `None`-able
-      (their defaults 0.5 and 5 look like real settings). Portal form (`pyobs-portal/.../schema.py`) shows them as
-      optional.
-- [ ] Modules that advertise nothing return `None`: the script falls back to its own fields.
+- [x] `FlatFieldCapabilities` dataclass (`functions`, `min_exptime`, `max_exptime`), `IFlatField.capabilities =
+      FlatFieldCapabilities`, like `WindowCapabilities` in `IWindow`. Round trip through the XMPP serializer is
+      tested for a single string, a filter dict, a binning dict and the nested form.
+- [x] `FlatField` publishes them in `open()` from its `flat_fielder` (new properties `functions`, `min_exptime`,
+      `max_exptime` on `FlatFielder`), so the config is the single source of truth.
+- [x] `SkyFlatsScript` reads them with `wait_for_capabilities(IFlatField)`, only when the script leaves something
+      empty. `functions`, `min_exptime`, `max_exptime` are now optional overrides (`None` default, an empty
+      `functions: {}` of an old config counts as unset). The portal form shows them as optional by itself, it is
+      generated from the pydantic model.
+- [x] Modules that advertise nothing: the script uses its own values, 0.5 s and 5 s for the limits as before. No
+      functions anywhere raises `ValueError` naming the module.
+- Not changed: the `FlatFieldScheduler` module (`pyobs/modules/flatfield/scheduler.py`) still has its own required
+  `functions`, `min_exptime`, `max_exptime`. Same change is possible there, left out of this plan.
 
 Done when: tests cover module values used if unset, script values win if set, and fallback if nothing is advertised.
 
@@ -171,4 +183,4 @@ Done when: tests cover module values used if unset, script values win if set, an
 
 - Saturation level per camera is not always known: phase 2 then keeps today's behavior.
 - Dawn windows are short: phase 3 caps the sleep at 120 s and is off at dawn by default.
-- Phase 4 changes what reaches the archive. Tell archive users before the release.
+- Phase 4 is skipped: it would have stopped `ImageWriter`s with a `sources` filter from writing any flat.

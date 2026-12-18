@@ -9,9 +9,11 @@ from pyobs.comm import Comm
 from pyobs.interfaces import (
     BinningCapabilities,
     FiltersCapabilities,
+    FlatFieldCapabilities,
     IBinning,
     ICamera,
     IFilters,
+    IFlatField,
     IReady,
     ITelescope,
     ReadyState,
@@ -75,6 +77,26 @@ async def test_open_publishes_binning_and_ready_state(mocker) -> None:
     assert (binning_state.x, binning_state.y) == (1, 1)
     ready_state = _state_for(ff._comm.set_state, IReady)
     assert ready_state.ready is True
+
+
+@pytest.mark.asyncio
+async def test_open_publishes_the_functions_and_limits_of_the_flat_fielder(mocker) -> None:
+    flat_fielder = AsyncMock(spec=FlatFielder)
+    flat_fielder.has_filters = True
+    flat_fielder.functions = {"1x1": {"clear": "exp(-1.2*(h+4.7))"}, "2x2": {"clear": "exp(-1.2*(h+5.1))"}}
+    flat_fielder.min_exptime = 0.7
+    flat_fielder.max_exptime = 8.0
+    ff = make_flatfield(flat_fielder=flat_fielder)
+    ff._comm.register_event = AsyncMock()
+    ff._comm.set_state = AsyncMock()
+    ff._comm.set_capabilities = AsyncMock()
+    mocker.patch.object(Module, "open", AsyncMock())
+
+    await ff.open()
+
+    calls = [c for c in ff._comm.set_capabilities.await_args_list if c.args[0] is IFlatField]
+    assert len(calls) == 1
+    assert calls[0].args[1] == FlatFieldCapabilities(functions=flat_fielder.functions, min_exptime=0.7, max_exptime=8.0)
 
 
 @pytest.mark.asyncio

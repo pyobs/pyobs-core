@@ -29,6 +29,7 @@ class FlatFieldScheduler(Module, IRunnable):
         timespan: float = 7200,
         filter_change: float = 30,
         count: int = 20,
+        readout: dict[str, float] | None = None,
         **kwargs: Any,
     ):
         """Initialize a new flat field scheduler.
@@ -42,6 +43,7 @@ class FlatFieldScheduler(Module, IRunnable):
             timespan: Time to scheduler after start [s]
             filter_change: Time required for filter change [s]
             count: Number of flats to take per filter/binning
+            readout: Readout time in seconds per binning, keyed as "BxB" (e.g. "2x2"). Assumes 0s if unset.
         """
         Module.__init__(self, **kwargs)
 
@@ -66,6 +68,7 @@ class FlatFieldScheduler(Module, IRunnable):
             timespan=timespan,
             filter_change=filter_change,
             count=count,
+            readout=readout,
         )
 
     @timeout(7200)
@@ -98,7 +101,7 @@ class FlatFieldScheduler(Module, IRunnable):
                     break
 
                 # start
-                log.info("Taking %d flats in %s %dx%d...", self._count, item.filter_name, item.binning, item.binning)
+                log.info("Taking %d flats in %s %dx%d...", self._count, item.filter_name, *item.binning)
                 async with self.proxy(self._flatfield, IFilters) as proxy:
                     await proxy.set_filter(item.filter_name)
                 async with self.proxy(self._flatfield, IBinning) as proxy:

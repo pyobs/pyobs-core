@@ -128,3 +128,14 @@ async def test_abort_sets_event() -> None:
     assert not module._abort.is_set()
     await module.abort()
     assert module._abort.is_set()
+
+
+def test_readout_is_passed_to_scheduler() -> None:
+    module = FlatFieldScheduler(
+        flatfield="flatfield",
+        functions={"clear": "1.0"},
+        priorities=AsyncMock(spec=SkyflatPriorities),
+        readout={"1x1": 3.0},
+        comm=MagicMock(spec=Comm),
+    )
+    assert module._scheduler._readout == {"1x1": 3.0}

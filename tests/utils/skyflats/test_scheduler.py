@@ -43,3 +43,22 @@ async def test_scheduler():
     assert pytest.approx(scheduler[1].end, 0.01) == 1310.59
     assert scheduler[2].start == 1330
     assert pytest.approx(scheduler[2].end, 0.01) == 1370.59
+
+
+@pytest.mark.asyncio
+async def test_scheduler_adds_readout_per_binning():
+    observer = Observer(longitude=20.8108 * u.deg, latitude=-32.375823 * u.deg, elevation=1798.0 * u.m, timezone="UTC")
+    now = Time("2019-11-21T17:10:00Z")
+    functions = {"1x1": {"B": "exp(-1.22034 * (h + 3.16086))"}}
+    priorities = ConstSkyflatPriorities(priorities={("B", (1, 1)): 1})
+
+    without = Scheduler(functions, priorities, observer, count=20)
+    await without(now)
+    with_readout = Scheduler(functions, priorities, observer, count=20, readout={"1x1": 3.0, "2x2": 100.0})
+    await with_readout(now)
+
+    # 20 frames with 3s readout each (only the 1x1 entry is used), plus a little more, because the later frames are
+    # exposed later in dusk and get longer
+    duration_without = without[0].end - without[0].start
+    duration_with = with_readout[0].end - with_readout[0].start
+    assert 60.0 <= duration_with - duration_without < 65.0

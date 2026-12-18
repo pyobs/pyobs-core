@@ -133,7 +133,7 @@ class Scheduler:
         """
 
         # get readout time
-        sbin = f"{binning}x{binning}"
+        sbin = f"{binning[0]}x{binning[1]}"
         readout = self._readout[sbin] if sbin in self._readout else 0.0
 
         # find first possible start time

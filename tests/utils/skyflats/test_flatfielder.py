@@ -56,7 +56,7 @@ def make_flatfielder(functions: str | dict = "5.0", observer: MagicMock | None =
 def test_init_defaults_test_and_counts_frame() -> None:
     ff = make_flatfielder()
     assert ff._test_frame == (45, 45, 10, 10)
-    assert ff._counts_frame == (25, 25, 75, 75)
+    assert ff._counts_frame == (25, 25, 50, 50)
     assert ff._state == FlatFielder.State.INIT
 
 

@@ -73,13 +73,13 @@ class FlatFielder(Object):
             max_exptime: Maximum exposure time.
             test_frame: Tupel (left, top, width, height) in percent that describe the frame for on-sky testing.
             counts_frame: Tupel (left, top, width, height) in percent that describe the frame for calculating mean
-                count rate.
+                count rate. Default is the centred half of the frame, (25, 25, 50, 50).
             allowed_offset_frac: Offset from target_count (given in fraction of it) that's still allowed for good
                 flat-field
-            min_counts: Minimum counts in frames.
-            observer: Observer to use.
-            vfs: VFS to use.
-            callback: Callback function for statistics.
+            min_counts: Minimum counts above the bias level in frames.
+            pointing: Pointing strategy for the telescope during flat-fielding.
+            callback: Callback function for statistics. Called after every counted flat-field with datetime, solalt,
+                exptime (exposure time used for the frame), counts (measured median counts), filter_name and binning.
         """
         Object.__init__(self, **kwargs)
 
@@ -88,7 +88,7 @@ class FlatFielder(Object):
         self._min_exptime = min_exptime
         self._max_exptime = max_exptime
         self._test_frame = (45, 45, 10, 10) if test_frame is None else test_frame
-        self._counts_frame = (25, 25, 75, 75) if counts_frame is None else counts_frame
+        self._counts_frame = (25, 25, 50, 50) if counts_frame is None else counts_frame
         self._allowed_offset_frac = allowed_offset_frac
         self._min_counts = min_counts
         self._callback = callback
@@ -186,6 +186,7 @@ class FlatFielder(Object):
         self._state = FlatFielder.State.INIT
         self._exposures_done = 0
         self._exptime_done = 0
+        self._abort.clear()
         if self._pointing is not None:
             await self._pointing.reset()
 
@@ -447,7 +448,7 @@ class FlatFielder(Object):
                 if testing:
                     left, top, width, height = (
                         int(left + self._test_frame[0] / 100 * width),
-                        int(top + self._test_frame[1] / 100 * width),
+                        int(top + self._test_frame[1] / 100 * height),
                         int(self._test_frame[2] / 100 * width),
                         int(self._test_frame[3] / 100 * height),
                     )
@@ -476,8 +477,8 @@ class FlatFielder(Object):
         log.info("Got a flat field with median counts of %.2f.", self._median)
 
         # if count rate is too low, don't use this image to calculate new exposure time
-        if self._median < self._min_counts:
-            log.warning("Median counts (%d) too low, retrying last image with same exposure time...", self._median)
+        if self._median - self._bias_level < self._min_counts:
+            log.warning("Median counts (%.0f) too low, retrying last image with same exposure time...", self._median)
             return False
 
         else:
@@ -489,7 +490,9 @@ class FlatFielder(Object):
 
             # log and return
             if frac > self._allowed_offset_frac:
-                log.info("Deviation from target count (%.1f%%) is larger than allowed, retrying last image...", frac)
+                log.info(
+                    "Deviation from target count (%.1f%%) is larger than allowed, retrying last image...", frac * 100.0
+                )
                 return False
             else:
                 log.info("Calculated new exposure time to be %.2fs.", self._exptime)
@@ -501,7 +504,7 @@ class FlatFielder(Object):
 
         Args:
             image: Image to calculate median for.
-            frame: Frame coordinates as (width, top, width, height) in percent of full frame.
+            frame: Frame coordinates as (left, top, width, height) in percent of full frame.
 
         Returns:
             Median of image.
@@ -512,10 +515,10 @@ class FlatFielder(Object):
 
         # cut to frame
         if frame is not None:
-            width, height = data.shape
+            height, width = data.shape
             data = data[
-                int(frame[0] / 100 * width) : int((frame[0] + frame[2]) / 100 * width),
                 int(frame[1] / 100 * height) : int((frame[1] + frame[3]) / 100 * height),
+                int(frame[0] / 100 * width) : int((frame[0] + frame[2]) / 100 * width),
             ]
 
         # return median
@@ -551,34 +554,37 @@ class FlatFielder(Object):
 
         # do exposures, do not broadcast while testing
         now = Time.now()
+        exptime_used = self._exptime
         log.info(
-            "Exposing flat field %d/%d for %.2fs...", self._exposures_done + 1, self._exposures_total, self._exptime
+            "Exposing flat field %d/%d for %.2fs...", self._exposures_done + 1, self._exposures_total, exptime_used
         )
         filename = await self._take_image(camera)
 
-        # analyse image
+        # analyse image, this also calculates the exposure time for the next frame
         if await self._analyse_image(filename):
-            # increase count and quite here, if finished
-            self._exptime_done += self._exptime
+            # increase count
+            self._exptime_done += exptime_used
             self._exposures_done += 1
+
+            # call callback, also for the last flat-field
+            if self._callback is not None:
+                if self._observer is None:
+                    raise ValueError("No observer given.")
+                sun = self.observer.sun_altaz(now + TimeDelta(exptime_used / 2.0 * u.second))
+                await self._callback(
+                    datetime=now.isot,
+                    solalt=sun.alt.degree,
+                    exptime=exptime_used,
+                    counts=self._median,
+                    filter_name=self._cur_filter,
+                    binning=self._cur_binning,
+                )
+
+            # quit here, if finished
             if self._exposures_done >= self._exposures_total:
                 log.info("Finished all requested flat-fields..")
                 self._state = FlatFielder.State.FINISHED
                 return
-
-            # call callback
-            if self._callback is not None:
-                if self._observer is None:
-                    raise ValueError("No observer given.")
-                sun = self.observer.sun_altaz(now)
-                await self._callback(
-                    datetime=now.isot,
-                    solalt=sun.alt.degree,
-                    exptime=self._exptime,
-                    counts=self._target_count,
-                    filter_name=self._cur_filter,
-                    binning=self._cur_binning,
-                )
 
         # then evaluate exposure time
         state = self._eval_exptime()

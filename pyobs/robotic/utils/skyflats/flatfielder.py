@@ -137,6 +137,7 @@ class FlatFielder(Object):
         self._callback = callback
 
         # parse function
+        self._functions = functions
         self._eval = ExpTimeEval(self._observer, functions)
 
         # abort event
@@ -243,6 +244,21 @@ class FlatFielder(Object):
         self._abort.clear()
         if self._pointing is not None:
             await self._pointing.reset()
+
+    @property
+    def functions(self) -> str | dict[str, str | dict[str, str]]:
+        """The exposure-time function(s) as configured."""
+        return self._functions
+
+    @property
+    def min_exptime(self) -> float:
+        """Minimum exposure time for a flat-field."""
+        return self._min_exptime
+
+    @property
+    def max_exptime(self) -> float:
+        """Maximum exposure time for a flat-field."""
+        return self._max_exptime
 
     @property
     def has_filters(self) -> bool:

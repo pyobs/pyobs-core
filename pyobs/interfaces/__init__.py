@@ -33,7 +33,7 @@ from .IExposureTime import ExposureTimeState, IExposureTime
 from .IFilters import FiltersCapabilities, FilterState, IFilters
 from .IFitsHeaderAfter import IFitsHeaderAfter
 from .IFitsHeaderBefore import FitsHeaderEntry, IFitsHeaderBefore
-from .IFlatField import IFlatField
+from .IFlatField import FlatFieldCapabilities, IFlatField
 from .IFocuser import FocuserState, IFocuser
 from .IFocusModel import IFocusModel, OptimalFocusState
 from .IGain import GainCapabilities, GainDevice, GainState, IGain
@@ -123,6 +123,7 @@ __all__ = [
     "IFitsHeaderAfter",
     "IFitsHeaderBefore",
     "IFlatField",
+    "FlatFieldCapabilities",
     "IFocusModel",
     "OptimalFocusState",
     "IFocuser",

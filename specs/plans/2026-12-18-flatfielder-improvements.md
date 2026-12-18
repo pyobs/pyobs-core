@@ -117,13 +117,20 @@ cannot do worse than a factor 2 per step.
 
 PR 3. Highest risk at dawn. Enable at dusk first.
 
-- [ ] Keep a calibrated prior `k = exptime_measured / f(h_now)`, updated after every valid test frame.
-- [ ] In TESTING with state < 0: predict when `k * f(h(t))` reaches `min_exptime` (dusk) or `max_exptime` (dawn), and
-      sleep `clip(0.5 * t_pred, 10 s, 120 s)` with the abortable wait. Expected: 6 to 8 test frames instead of about
-      65 (**[i]**, estimate for the observed case).
-- [ ] Exit: if `k * f(h)` is far past the window (more than 4 times `max_exptime` at dusk, less than 0.25 times
-      `min_exptime` at dawn), finish. The margin stays wide on purpose.
-- [ ] Config `adaptive_sleep: dusk | both | off`, default `dusk`.
+- [x] Calibrated prior `k = exptime_measured / f(h_mid)`, updated after every valid test frame (counts above bias
+      plus `min_counts`, not saturated). Limited to 0.05 to 20 times the model, so a bad frame cannot move it far.
+      Reset per filter/binning combination.
+- [x] In TESTING with state < 0: predict when `k * f(h(t))` reaches `min_exptime` (dusk) or `max_exptime` (dawn)
+      (looking 10, 20, 40, ... s ahead, log-interpolated), sleep `clip(0.5 * t_pred, 10 s, 120 s)` with the abortable
+      wait. The exposure time for the next frame is scaled with the model over the sleep (also with
+      `feedforward` off, otherwise a 120 s sleep leaves it stale). Simulator, model 5x too long at dusk: 8 test
+      frames instead of 29.
+- [x] Exit: if `k * f(h)` is more than 4 times `max_exptime` at dusk or less than 0.25 times `min_exptime` at dawn,
+      finish.
+- [x] Config `adaptive_sleep: dusk | both | off`, default `dusk` (sleep and exit).
+- [x] Added (not in the first plan): 20 unusable flat-fields in a row in RUNNING finish the run
+      (`FlatFielder.MAX_BAD_FRAMES`). A camera at bias level or a stuck exposure time looped there for ever.
+- Not changed: the WAITING sleep (before the first test frame) stays at 10 s.
 
 Done when: model 5x and 0.2x off, cloud dip, constant saturated frames and frames at bias level all end in a
 defined state without an infinite loop, and no RUNNING exposure is outside min/max.

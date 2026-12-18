@@ -445,3 +445,164 @@ async def test_default_counts_frame_is_the_centre_of_the_image(monkeypatch: pyte
 
     assert sim.ff._counts_frame == (25, 25, 50, 50)
     assert FlatFielder._get_image_median(image, sim.ff._counts_frame) == 1000.0
+
+
+# ── phase 2: saturation ─────────────────────────────────────────────────────
+
+
+def image_with(median: float, **header: float) -> Image:
+    return Image(data=np.full((8, 8), median, dtype=float), header=fits.Header(header))
+
+
+def test_saturation_from_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    ff = make_sim(monkeypatch, dusk(), saturation=60000.0).ff
+
+    assert ff._is_saturated(image_with(54000.0), 54000.0)
+    assert not ff._is_saturated(image_with(53900.0), 53900.0)
+
+
+def test_saturation_from_header(monkeypatch: pytest.MonkeyPatch) -> None:
+    ff = make_sim(monkeypatch, dusk()).ff
+
+    assert ff._is_saturated(image_with(60000.0, SATURATE=65535.0), 60000.0)
+    assert not ff._is_saturated(image_with(50000.0, SATURATE=65535.0), 50000.0)
+
+
+def test_saturation_config_wins_over_header(monkeypatch: pytest.MonkeyPatch) -> None:
+    ff = make_sim(monkeypatch, dusk(), saturation=20000.0).ff
+
+    assert ff._is_saturated(image_with(30000.0, SATURATE=65535.0), 30000.0)
+
+
+def test_no_saturation_level_means_no_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    ff = make_sim(monkeypatch, dusk()).ff
+
+    assert not ff._is_saturated(image_with(65535.0), 65535.0)
+
+
+def test_calc_new_exptime_saturated_reduces_by_a_factor_of_ten(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk())
+    sim.ff._exptime = 2.0
+    sim.ff._median = 62000.0
+    sim.ff._bias_level = 100.0
+
+    sim.ff._calc_new_exptime(saturated=True)
+
+    assert sim.ff._exptime == pytest.approx(0.2)
+
+
+@pytest.mark.asyncio
+async def test_saturated_test_frames_shrink_the_exposure_time_by_ten_each(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk(), saturation=65535.0)
+    sim.camera.saturated = True
+
+    await sim.run(count=3, max_steps=100)
+
+    times = [f.exptime for f in sim.test_frames]
+    assert len(times) >= 3
+    assert times[1] == pytest.approx(times[0] * 0.1)
+    assert times[2] == pytest.approx(times[1] * 0.1)
+
+
+@pytest.mark.asyncio
+async def test_clipped_frame_does_not_leave_the_next_frame_near_saturation(monkeypatch: pytest.MonkeyPatch) -> None:
+    # model 50 times too long: the first frame clips at 65535 and says nothing about how bright the sky really is
+    without = make_sim(monkeypatch, dusk(), model_scale=50.0)
+    await without.run(count=3, max_steps=100)
+    with_sat = make_sim(monkeypatch, dusk(), model_scale=50.0, saturation=65535.0)
+    await with_sat.run(count=3, max_steps=100)
+
+    assert without.test_frames[1].median > 0.9 * 65535.0
+    assert with_sat.test_frames[1].median < 0.9 * 65535.0
+
+
+# ── phase 2: feedforward ────────────────────────────────────────────────────
+
+
+def mean_offset(sim: Sim) -> float:
+    """Mean relative deviation of the stored flats from the target."""
+    return float(np.mean([(f.median - 30000.0) / 30000.0 for f in sim.flat_frames]))
+
+
+@pytest.mark.asyncio
+async def test_without_feedforward_flats_undershoot_at_dusk(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk())
+
+    await sim.run(count=6)
+
+    assert mean_offset(sim) < -0.003
+
+
+@pytest.mark.asyncio
+async def test_feedforward_removes_the_dusk_undershoot(monkeypatch: pytest.MonkeyPatch) -> None:
+    off = make_sim(monkeypatch, dusk())
+    await off.run(count=6)
+    on = make_sim(monkeypatch, dusk(), feedforward=True)
+    await on.run(count=6)
+
+    assert abs(mean_offset(on)) < abs(mean_offset(off)) / 3.0
+
+
+@pytest.mark.asyncio
+async def test_feedforward_removes_the_dawn_overshoot(monkeypatch: pytest.MonkeyPatch) -> None:
+    off = make_sim(monkeypatch, dawn())
+    await off.run(count=6)
+    on = make_sim(monkeypatch, dawn(), feedforward=True)
+    await on.run(count=6)
+
+    assert mean_offset(off) > 0.003
+    assert abs(mean_offset(on)) < abs(mean_offset(off)) / 3.0
+
+
+@pytest.mark.asyncio
+async def test_feedforward_with_a_model_five_times_too_long_still_converges(monkeypatch: pytest.MonkeyPatch) -> None:
+    # only the slope of the model enters, so the normalisation does not matter
+    sim = make_sim(monkeypatch, dusk(), model_scale=5.0, feedforward=True)
+
+    states = await sim.run(count=3)
+
+    assert states[-1] == State.FINISHED
+    assert all(abs(f.median - 30000.0) / 30000.0 < 0.2 for f in sim.flat_frames)
+
+
+@pytest.mark.asyncio
+async def test_feedforward_ratio_is_limited_to_a_factor_of_two(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk(), feedforward=True)
+    mid = sim.clock.now()
+
+    values = iter([1.0, 1000.0, 1.0, 0.001])
+    monkeypatch.setattr(sim.ff, "_eval_function", lambda t: (0.0, next(values)))
+
+    assert sim.ff._feedforward_ratio(mid, 1.0) == 2.0
+    assert sim.ff._feedforward_ratio(mid, 1.0) == 0.5
+
+
+@pytest.mark.asyncio
+async def test_feedforward_ratio_is_one_for_bad_model_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk(), feedforward=True)
+    mid = sim.clock.now()
+
+    for bad in (0.0, -1.0, float("nan"), float("inf")):
+        monkeypatch.setattr(sim.ff, "_eval_function", lambda t, bad=bad: (0.0, bad))
+        assert sim.ff._feedforward_ratio(mid, 1.0) == 1.0
+
+
+@pytest.mark.asyncio
+async def test_feedforward_is_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk())
+
+    assert sim.ff._feedforward_ratio(sim.clock.now(), 1.0) == 1.0
+
+
+@pytest.mark.asyncio
+async def test_feedforward_includes_the_sleep_between_test_frames(monkeypatch: pytest.MonkeyPatch) -> None:
+    # after the sleep the sky is darker, so the next test frame is closer to the target with the feedforward
+    off = make_sim(monkeypatch, dusk())
+    await off.run(count=3, max_steps=100)
+    on = make_sim(monkeypatch, dusk(), feedforward=True)
+    await on.run(count=3, max_steps=100)
+
+    def deviation(sim: Sim) -> float:
+        return abs(sim.test_frames[-1].median - 30000.0)
+
+    assert deviation(on) < deviation(off) / 3.0

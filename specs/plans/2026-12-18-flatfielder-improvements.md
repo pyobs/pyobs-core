@@ -101,12 +101,14 @@ Done when: callback rows hold used exposure time and measured counts; abort duri
 
 PR 2. Medium risk, bounded by clipping.
 
-- [ ] Saturation: if the median is at or above about 0.9 of the saturation level (header `DATAMAX` or `SATURATE`, or
-      a config value), force factor 0.1 and do not trust the median. No saturation value known: today's behavior.
-- [ ] Feedforward: `exptime_next = exptime_used * (target - bias) / (median - bias) * clip(f(h(t_next_mid)) /
-      f(h(t_used_mid)), 0.5, 2)`. `t_next_mid` uses the measured cycle overhead (sleep, readout, slew). Only the
-      slope of the model enters, the normalization cancels. Feedback still corrects any normalization error.
-- [ ] Config switch `feedforward: true` (default on after one observed night).
+- [x] Saturation: config `saturation` (counts), else the `SATURATE` header of the image. A median at or above 0.9 of
+      it is not trusted and the factor is forced to 0.1. No saturation value known: today's behavior. `DATAMAX` is
+      not used: pyobs writes the maximum of the data there, not the saturation level.
+- [x] Feedforward: `exptime_next = exptime_used * (target - bias) / (median - bias) * clip(f(h(t_next_mid)) /
+      f(h(t_used_mid)), 0.5, 2)`. `t_next_mid` uses the overhead measured last time (window, pointing) and half the
+      next exposure. In TESTING, the 10 s sleep is added to the exposure time the same way (only when it sleeps).
+      Only the slope of the model enters, the normalization cancels. Feedback still corrects any normalization error.
+- [x] Config switch `feedforward` (default off). Switch the default on after one observed night.
 
 Done when: the simulator tests for lag (dusk undershoot, dawn overshoot) and saturation pass, and a wrong slope
 cannot do worse than a factor 2 per step.

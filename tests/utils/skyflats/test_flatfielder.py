@@ -376,7 +376,10 @@ async def test_testing_transitions_to_running_when_good() -> None:
 
     ff._set_window.assert_awaited_once_with("camera", testing=True)
     ff._take_image.assert_awaited_once_with("camera", broadcast=False)
-    ff._analyse_image.assert_awaited_once_with("test.fits")
+    ff._analyse_image.assert_awaited_once()
+    args = ff._analyse_image.await_args.args
+    assert args[0] == "test.fits"
+    assert args[2] == 2.0  # exposure time that was used
     assert ff._state == FlatFielder.State.RUNNING
 
 

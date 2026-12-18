@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from collections.abc import Callable, Coroutine
 from enum import Enum
 from typing import Any
@@ -38,6 +39,15 @@ class FlatFielder(Object):
 
     __module__ = "pyobs.utils.skyflats"
 
+    SLEEP = 10.0
+    """Seconds to sleep between test frames."""
+
+    SATURATION_FRAC = 0.9
+    """Median counts at or above this fraction of the saturation level are treated as saturated."""
+
+    FEEDFORWARD_LIMITS = (0.5, 2.0)
+    """Limits for the factor that the model adds to the exposure time."""
+
     class Twilight(Enum):
         DUSK = "dusk"
         DAWN = "dawn"
@@ -59,6 +69,8 @@ class FlatFielder(Object):
         counts_frame: tuple[float, float, float, float] | None = None,
         allowed_offset_frac: float = 0.2,
         min_counts: int = 100,
+        saturation: float | None = None,
+        feedforward: bool = False,
         pointing: dict[str, Any] | SkyFlatsBasePointing | None = None,
         callback: Callable[..., Coroutine[Any, Any, None]] | None = None,
         **kwargs: Any,
@@ -77,6 +89,12 @@ class FlatFielder(Object):
             allowed_offset_frac: Offset from target_count (given in fraction of it) that's still allowed for good
                 flat-field
             min_counts: Minimum counts above the bias level in frames.
+            saturation: Counts at which the camera saturates. A median at or above 90 % of it is not trusted and the
+                exposure time is reduced by the largest allowed factor. If not given, the SATURATE header of the
+                image is used, and without it saturation is not checked.
+            feedforward: If True, the exposure time for the next frame is also scaled with the change of the model
+                function between the middle of the last and the middle of the next exposure (limited to 0.5 to 2).
+                This follows the changing sky during the time between two frames.
             pointing: Pointing strategy for the telescope during flat-fielding.
             callback: Callback function for statistics. Called after every counted flat-field with datetime, solalt,
                 exptime (exposure time used for the frame), counts (measured median counts), filter_name and binning.
@@ -91,6 +109,8 @@ class FlatFielder(Object):
         self._counts_frame = (25, 25, 50, 50) if counts_frame is None else counts_frame
         self._allowed_offset_frac = allowed_offset_frac
         self._min_counts = min_counts
+        self._saturation = saturation
+        self._feedforward = feedforward
         self._callback = callback
 
         # parse function
@@ -124,6 +144,9 @@ class FlatFielder(Object):
 
         # bias level
         self._bias_level = 0.0
+
+        # seconds between the start of a step and the start of its exposure (window, pointing), last measured
+        self._overhead = 0.0
 
         # which twilight are we in? just init something
         self._twilight = FlatFielder.Twilight.DAWN
@@ -335,7 +358,7 @@ class FlatFielder(Object):
         state = self._eval_exptime(self._min_exptime * 0.5, self._max_exptime * 2.0)
         if state < 0:
             log.info("Sleeping a little...")
-            await event_wait(self._abort, 10)
+            await event_wait(self._abort, FlatFielder.SLEEP)
         elif state == 0:
             log.info("Starting to take test flat-fields...")
             self._state = FlatFielder.State.TESTING
@@ -396,20 +419,26 @@ class FlatFielder(Object):
         """Take flat-fields but don't store them."""
 
         # set window
+        t_enter = Time.now()
         await self._set_window(camera, testing=True)
 
         # do exposures, do not broadcast while testing
-        log.info("Exposing test flat field for %.2fs...", self._exptime)
+        start = Time.now()
+        self._overhead = (start - t_enter).to_value(u.second)
+        exptime_used = self._exptime
+        log.info("Exposing test flat field for %.2fs...", exptime_used)
         filename = await self._take_image(camera, broadcast=False)
 
         # analyse image
-        await self._analyse_image(filename)
+        await self._analyse_image(filename, start + TimeDelta(exptime_used / 2.0 * u.second), exptime_used)
 
         # then evaluate exposure time
         state = self._eval_exptime()
         if state < 0:
             log.info("Sleeping a little...")
-            await event_wait(self._abort, 10)
+            now = Time.now()
+            self._exptime *= self._model_ratio(now, now + TimeDelta(FlatFielder.SLEEP * u.second))
+            await event_wait(self._abort, FlatFielder.SLEEP)
         elif state == 0:
             log.info("Starting to store flat-fields...")
             self._state = FlatFielder.State.RUNNING
@@ -457,11 +486,15 @@ class FlatFielder(Object):
                 log.info("Setting camera window to %dx%d at %d,%d...", width, height, left, top)
                 await cam.set_window(left, top, width, height)
 
-    async def _analyse_image(self, filename: str) -> bool:
+    async def _analyse_image(
+        self, filename: str, mid_exposure: Time | None = None, exptime_used: float | None = None
+    ) -> bool:
         """Analyze image and return whether it's okay.
 
         Args:
             filename: Filename of image.
+            mid_exposure: Time of the middle of the exposure, needed for the feedforward.
+            exptime_used: Exposure time that was used for the image, needed for the feedforward.
 
         Returns:
             Whether flat-field is okay.
@@ -485,8 +518,14 @@ class FlatFielder(Object):
             # calculate deviation from target counts
             frac = abs(1.0 - self._median / self._target_count)
 
+            # saturated? then the median says little about the real count rate
+            saturated = self._is_saturated(flat_field, self._median)
+            if saturated:
+                log.warning("Median counts (%.0f) are close to saturation, reducing exposure time...", self._median)
+
             # calculate new exposure time
-            self._calc_new_exptime()
+            ratio = self._feedforward_ratio(mid_exposure, exptime_used if exptime_used is not None else self._exptime)
+            self._calc_new_exptime(ratio, saturated)
 
             # log and return
             if frac > self._allowed_offset_frac:
@@ -524,16 +563,83 @@ class FlatFielder(Object):
         # return median
         return float(np.median(data))
 
-    def _calc_new_exptime(self) -> None:
-        """Calculate new exposure time."""
+    def _is_saturated(self, image: Image, median: float) -> bool:
+        """Whether the median is so close to the saturation level that it cannot be trusted.
+
+        Args:
+            image: Image the median was taken from.
+            median: Median counts.
+
+        Returns:
+            True, if the saturation level is known and the median is at or above 90 % of it.
+        """
+        level = self._saturation
+        if level is None:
+            level = image.header.get("SATURATE")
+        if level is None:
+            return False
+        return median >= FlatFielder.SATURATION_FRAC * level
+
+    def _model_ratio(self, start: Time, end: Time) -> float:
+        """Ratio of the model exposure time at end and at start.
+
+        Only the change of the model is used, not its absolute value, so a model that is off by a constant factor does
+        not matter.
+
+        Args:
+            start: Time to start from.
+            end: Time to go to.
+
+        Returns:
+            Ratio, limited to 0.5 to 2. 1.0, if the feedforward is off or the model gives no usable values.
+        """
+        if not self._feedforward or self._observer is None:
+            return 1.0
+
+        used = self._eval_function(start)[1]
+        following = self._eval_function(end)[1]
+        if not (math.isfinite(used) and math.isfinite(following) and used > 0.0 and following > 0.0):
+            return 1.0
+        low, high = FlatFielder.FEEDFORWARD_LIMITS
+        return min(high, max(low, following / used))
+
+    def _feedforward_ratio(self, mid_exposure: Time | None, exptime_used: float) -> float:
+        """Ratio of the model exposure time between the middle of the next and of the last exposure.
+
+        The sky changes between the middle of the last exposure and the middle of the next one: the time that is left
+        of the last exposure, readout and analysis, the window and pointing before the next exposure (as measured last
+        time) and half of the next exposure. The sleep between test frames is handled in _testing.
+
+        Args:
+            mid_exposure: Time of the middle of the last exposure.
+            exptime_used: Exposure time of the last exposure.
+
+        Returns:
+            Factor for the next exposure time, between 0.5 and 2. 1.0, if the feedforward is not available or off.
+        """
+        if mid_exposure is None:
+            return 1.0
+        next_mid = Time.now() + TimeDelta((self._overhead + exptime_used / 2.0) * u.second)
+        return self._model_ratio(mid_exposure, next_mid)
+
+    def _calc_new_exptime(self, ratio: float = 1.0, saturated: bool = False) -> None:
+        """Calculate new exposure time.
+
+        Args:
+            ratio: Factor from the model for the time until the next exposure (see _feedforward_ratio).
+            saturated: If True, the median is not trusted and the exposure time is reduced by the largest factor.
+        """
         # calculate factor for new exposure time
         denom = self._median - self._bias_level
-        if denom <= 0:
+        if saturated:
+            # the real count rate is at least as high as measured, but could be much higher
+            factor = 0.1
+        elif denom <= 0:
             # median at or below bias level -- signal is indistinguishable from bias,
             # so aim for the largest allowed increase in exposure time
             factor = 10.0
         else:
-            factor = (self._target_count - self._bias_level) / denom
+            factor = (self._target_count - self._bias_level) / denom * ratio
 
         # limit factor to 0.1-10
         factor = min(10.0, max(0.1, factor))
@@ -545,6 +651,7 @@ class FlatFielder(Object):
         """Take flat-fields."""
 
         # set window
+        t_enter = Time.now()
         await self._set_window(camera, testing=False)
 
         # move telescope
@@ -554,6 +661,7 @@ class FlatFielder(Object):
 
         # do exposures, do not broadcast while testing
         now = Time.now()
+        self._overhead = (now - t_enter).to_value(u.second)
         exptime_used = self._exptime
         log.info(
             "Exposing flat field %d/%d for %.2fs...", self._exposures_done + 1, self._exposures_total, exptime_used
@@ -561,7 +669,7 @@ class FlatFielder(Object):
         filename = await self._take_image(camera)
 
         # analyse image, this also calculates the exposure time for the next frame
-        if await self._analyse_image(filename):
+        if await self._analyse_image(filename, now + TimeDelta(exptime_used / 2.0 * u.second), exptime_used):
             # increase count
             self._exptime_done += exptime_used
             self._exposures_done += 1

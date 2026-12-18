@@ -326,6 +326,18 @@ async def test_abort_sets_event() -> None:
 
 
 @pytest.mark.asyncio
+async def test_abort_aborts_the_flat_fielder_too() -> None:
+    # otherwise its sleep between test frames cannot be interrupted
+    flat_fielder = AsyncMock(spec=FlatFielder)
+    flat_fielder.has_filters = True
+    ff = make_flatfield(flat_fielder=flat_fielder)
+
+    await ff.abort()
+
+    flat_fielder.abort.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_abort_weather_calls_abort() -> None:
     ff = make_flatfield()
     result = await ff._abort_weather(event=MagicMock(), sender="weather")

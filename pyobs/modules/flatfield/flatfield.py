@@ -252,6 +252,7 @@ class FlatField(Module, IFlatField, IBinning, IFilters):
     async def abort(self, **kwargs: Any) -> None:
         """Abort current actions."""
         self._abort.set()
+        await self._flat_fielder.abort()
 
     async def _abort_weather(self, event: Event, sender: str, **kwargs: Any) -> bool:
         """Abort on bad weather."""

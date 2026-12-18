@@ -1,6 +1,6 @@
 # Plan: FlatFielder, better exposure time tracking without losing robustness
 
-Status: proposed (2026-12-18), phase 0 implemented. Issue: pyobs/pyobs-core#1201.
+Status: proposed (2026-12-18), phases 0 and 1 implemented. Issue: pyobs/pyobs-core#1201.
 
 Repos: pyobs-core (all phases), pyobs-monet (config, outside the phases), pyobs-portal (script `functions`, manual).
 
@@ -42,9 +42,9 @@ Problems in `pyobs/robotic/utils/skyflats/flatfielder.py`, ranked:
 3. **Fixed 10 s sleep in TESTING** **[v]** (`:411`), with a full-frame test window (16 MP readout each time).
 4. **No saturation handling** **[v]** (`:527-536`).
 5. **`min_counts` compared with the raw median, bias included** **[v]** (`:479`).
-6. **Abort latency** **[i]**. The module has its own `_abort` and may never call `flat_fielder.abort()`
-   (`modules/flatfield/flatfield.py:205,254`), so `event_wait(self._abort, 10)` cannot be interrupted.
-   `reset()` may not clear `FlatFielder._abort`. Check first.
+6. **Abort latency** **[v]**. The module has its own `_abort` and never called `flat_fielder.abort()`
+   (`modules/flatfield/flatfield.py:205,254`), so `event_wait(self._abort, 10)` could not be interrupted.
+   `reset()` did not clear `FlatFielder._abort`. Fixed in phase 1.
 7. **No model-based way out of TESTING** **[i]**. Broken frames loop until `@timeout(3600)`.
 8. **Off-target flats are published** **[v]**. `_flat_field` calls `_take_image(camera)` with `broadcast=True`
    (`:557`) before `_analyse_image`; frames outside `allowed_offset_frac` are archived but not counted.
@@ -77,18 +77,24 @@ Done when: the characterization tests pass on `develop` and run in CI.
 
 ## Phase 1: bookkeeping, small bugs, abort
 
-PR 1. Low risk. Existing CSVs stay biased, so refit the `functions` from data taken after this lands.
+PR 1 (implemented, stacked on the phase 0 PR). Low risk. Existing CSVs stay biased, so refit the `functions` from
+data taken after this lands.
 
-- [ ] Keep `exptime_used` and `exptime_next` apart. The callback gets `exptime_used`, the measured median and the
-      sun altitude at mid-exposure. `_exptime_done` adds the used one.
-- [ ] Fix the small bugs of item 9 (with tests on a non-square array and an asymmetric frame).
-- [ ] Decide and document the `counts_frame` format (left, top, right, bottom, or keep width/height and fix the
-      slice). Do not change the default silently: check configs in pyobs-monet first.
-- [ ] `min_counts` compares the median minus bias.
-- [ ] Abort: the module's `abort()` calls `flat_fielder.abort()`; `reset()` clears the event. First check whether
-      item 6 is real.
+- [x] Callback gets `exptime_used` (not the next one), the measured median as `counts` and the sun altitude at
+      mid-exposure. `_exptime_done` adds the used exposure time. The CSV `counts` column now holds measured counts,
+      old rows hold the target.
+- [x] Small bugs of item 9: `top` uses height, median slice uses rows for top and columns for left, `%%` log of
+      `frac`, `%d` log, docstrings.
+- [x] `min_counts` compares the median minus bias.
+- [x] Abort: `FlatField.abort()` now also calls `flat_fielder.abort()`, `FlatFielder.reset()` clears its abort event
+      (item 6 confirmed: neither happened before).
+- [ ] Open: `counts_frame` default `(25, 25, 75, 75)` is read as (left, top, width, height), so it covers 25 to
+      100 %, off-centre. Left as it is (no config in the fleet sets it, but changing it moves every median).
+      Decide separately whether the default becomes `(25, 25, 50, 50)`.
+- [ ] Open: the callback is not called for the last counted flat, because the run finishes first. Left as it is.
 
-Done when: callback rows hold used exposure time and measured counts; abort during the sleep returns in under 1 s.
+Done when: callback rows hold used exposure time and measured counts; abort during the sleep returns in under 1 s
+(module test: `abort()` reaches the flat fielder).
 
 ## Phase 2: saturation and model feedforward
 
@@ -162,5 +168,4 @@ Done when: tests cover module values used if unset, script values win if set, an
 
 - Saturation level per camera is not always known: phase 2 then keeps today's behavior.
 - Dawn windows are short: phase 3 caps the sleep at 120 s and is off at dawn by default.
-- Item 6 (abort) is **[i]**: confirm in phase 1 before changing it.
 - Phase 4 changes what reaches the archive. Tell archive users before the release.

@@ -1,4 +1,4 @@
-"""Characterization tests for FlatFielder (phase 0 of specs/plans/2026-12-18-flatfielder-improvements.md).
+"""Tests for FlatFielder (specs/plans/2026-12-18-flatfielder-improvements.md).
 
 Most tests pin the behavior as it is today, so the later phases can change it on purpose. Tests marked
 ``xfail(strict=True)`` describe the behavior a later phase should deliver; the marker is removed in that phase.
@@ -6,8 +6,11 @@ Most tests pin the behavior as it is today, so the later phases can change it on
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
+from astropy.io import fits
 
+from pyobs.images import Image
 from pyobs.interfaces import WindowCapabilities
 from pyobs.robotic.utils.skyflats import FlatFielder
 from pyobs.utils import exceptions as exc
@@ -314,19 +317,6 @@ async def test_callback_is_called_once_per_counted_flat_except_the_last(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_callback_gets_next_exposure_time_and_target_counts_known_bug(monkeypatch: pytest.MonkeyPatch) -> None:
-    # known bug (issue 1): exptime is the next one and counts is the target, not what was measured
-    sim = make_sim(monkeypatch, dusk())
-
-    await sim.run(count=4)
-
-    for call, frame in zip(sim.callback.await_args_list, sim.flat_frames, strict=False):
-        assert call.kwargs["counts"] == 30000.0
-        assert call.kwargs["exptime"] != frame.exptime or frame.median == 30000.0
-
-
-@pytest.mark.xfail(strict=True, reason="phase 1: callback gets used exposure time and measured counts")
-@pytest.mark.asyncio
 async def test_callback_gets_used_exposure_time_and_measured_counts(monkeypatch: pytest.MonkeyPatch) -> None:
     sim = make_sim(monkeypatch, dusk())
 
@@ -354,7 +344,6 @@ async def test_abort_sets_the_event_and_sleep_returns_at_once(monkeypatch: pytes
     assert len(sim.sleeps) == sleeps_before  # no sleep happened
 
 
-@pytest.mark.xfail(strict=True, reason="phase 1: reset() clears the abort event")
 @pytest.mark.asyncio
 async def test_reset_clears_the_abort_event(monkeypatch: pytest.MonkeyPatch) -> None:
     sim = make_sim(monkeypatch, dusk())
@@ -380,7 +369,6 @@ async def test_reset_returns_to_init_and_clears_counters(monkeypatch: pytest.Mon
 # ── small bugs (issue 9) ────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="phase 1: _set_window uses width for top")
 @pytest.mark.asyncio
 async def test_test_window_top_uses_height(monkeypatch: pytest.MonkeyPatch) -> None:
     sim = make_sim(monkeypatch, dusk(), test_frame=(10, 20, 50, 50))
@@ -390,3 +378,59 @@ async def test_test_window_top_uses_height(monkeypatch: pytest.MonkeyPatch) -> N
     await sim.ff._set_window("camera", testing=True)
 
     assert sim.camera.window == (409, 409, 2048, 1024)  # top = 20 % of 2048
+
+
+def test_median_of_counts_frame_uses_rows_for_top_and_columns_for_left() -> None:
+    # 100 rows (y) x 200 columns (x); only the box at left 50 %, top 0 %, 50 % wide, 50 % high is bright
+    data = np.zeros((100, 200))
+    data[0:50, 100:200] = 1000.0
+    image = Image(data=data, header=fits.Header())
+
+    assert FlatFielder._get_image_median(image, (50, 0, 50, 50)) == 1000.0
+    assert FlatFielder._get_image_median(image, (0, 50, 50, 50)) == 0.0
+
+
+def test_median_without_frame_uses_whole_image() -> None:
+    image = Image(data=np.arange(100.0).reshape(10, 10), header=fits.Header())
+
+    assert FlatFielder._get_image_median(image, None) == 49.5
+
+
+@pytest.mark.asyncio
+async def test_min_counts_is_checked_above_the_bias(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk())
+    await sim.run(count=3, max_steps=1)  # INIT
+    sim.camera.bias = 1000.0
+    sim.camera.target = 1050.0  # 50 counts above bias at the optimal exposure time
+    sim.ff._bias_level = 1000.0
+    sim.ff._exptime = 0.1
+    await sim.camera.set_exposure_time(0.1)
+    await sim.camera.set_image_type(ImageType.SKYFLAT)
+    filename = await sim.camera.grab_data(broadcast=False)
+
+    result = await sim.ff._analyse_image(filename)
+
+    # median is about 1010: above min_counts (100) in raw counts, but only about 10 above the bias
+    assert sim.ff._median > 100
+    assert result is False
+    assert sim.ff._exptime == 0.1
+
+
+@pytest.mark.asyncio
+async def test_exposure_time_used_is_added_to_total(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk())
+
+    await sim.run(count=3)
+
+    assert sim.ff.total_exptime == pytest.approx(sum(f.exptime for f in sim.flat_frames[-3:]), rel=0.05)
+
+
+@pytest.mark.asyncio
+async def test_callback_solalt_is_at_mid_exposure(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk())
+
+    await sim.run(count=4)
+
+    call = sim.callback.await_args_list[0]
+    frame = sim.flat_frames[0]
+    assert call.kwargs["solalt"] == pytest.approx(sim.sky.altitude(frame.t_mid), abs=1e-6)

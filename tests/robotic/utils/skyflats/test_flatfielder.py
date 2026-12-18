@@ -307,13 +307,12 @@ async def test_off_target_frame_is_rejected_but_exposure_time_is_updated(monkeyp
 
 
 @pytest.mark.asyncio
-async def test_callback_is_called_once_per_counted_flat_except_the_last(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_callback_is_called_once_per_counted_flat(monkeypatch: pytest.MonkeyPatch) -> None:
     sim = make_sim(monkeypatch, dusk())
 
     await sim.run(count=4)
 
-    # the last flat finishes the run before the callback is reached
-    assert sim.callback.await_count == 3
+    assert sim.callback.await_count == 4
 
 
 @pytest.mark.asyncio
@@ -434,3 +433,15 @@ async def test_callback_solalt_is_at_mid_exposure(monkeypatch: pytest.MonkeyPatc
     call = sim.callback.await_args_list[0]
     frame = sim.flat_frames[0]
     assert call.kwargs["solalt"] == pytest.approx(sim.sky.altitude(frame.t_mid), abs=1e-6)
+
+
+@pytest.mark.asyncio
+async def test_default_counts_frame_is_the_centre_of_the_image(monkeypatch: pytest.MonkeyPatch) -> None:
+    sim = make_sim(monkeypatch, dusk())
+    # bright centre box (25 to 75 %), dark border
+    data = np.zeros((100, 100))
+    data[25:75, 25:75] = 1000.0
+    image = Image(data=data, header=fits.Header())
+
+    assert sim.ff._counts_frame == (25, 25, 50, 50)
+    assert FlatFielder._get_image_median(image, sim.ff._counts_frame) == 1000.0

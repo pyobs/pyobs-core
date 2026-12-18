@@ -73,7 +73,7 @@ class FlatFielder(Object):
             max_exptime: Maximum exposure time.
             test_frame: Tupel (left, top, width, height) in percent that describe the frame for on-sky testing.
             counts_frame: Tupel (left, top, width, height) in percent that describe the frame for calculating mean
-                count rate.
+                count rate. Default is the centred half of the frame, (25, 25, 50, 50).
             allowed_offset_frac: Offset from target_count (given in fraction of it) that's still allowed for good
                 flat-field
             min_counts: Minimum counts above the bias level in frames.
@@ -88,7 +88,7 @@ class FlatFielder(Object):
         self._min_exptime = min_exptime
         self._max_exptime = max_exptime
         self._test_frame = (45, 45, 10, 10) if test_frame is None else test_frame
-        self._counts_frame = (25, 25, 75, 75) if counts_frame is None else counts_frame
+        self._counts_frame = (25, 25, 50, 50) if counts_frame is None else counts_frame
         self._allowed_offset_frac = allowed_offset_frac
         self._min_counts = min_counts
         self._callback = callback
@@ -562,15 +562,11 @@ class FlatFielder(Object):
 
         # analyse image, this also calculates the exposure time for the next frame
         if await self._analyse_image(filename):
-            # increase count and quite here, if finished
+            # increase count
             self._exptime_done += exptime_used
             self._exposures_done += 1
-            if self._exposures_done >= self._exposures_total:
-                log.info("Finished all requested flat-fields..")
-                self._state = FlatFielder.State.FINISHED
-                return
 
-            # call callback
+            # call callback, also for the last flat-field
             if self._callback is not None:
                 if self._observer is None:
                     raise ValueError("No observer given.")
@@ -583,6 +579,12 @@ class FlatFielder(Object):
                     filter_name=self._cur_filter,
                     binning=self._cur_binning,
                 )
+
+            # quit here, if finished
+            if self._exposures_done >= self._exposures_total:
+                log.info("Finished all requested flat-fields..")
+                self._state = FlatFielder.State.FINISHED
+                return
 
         # then evaluate exposure time
         state = self._eval_exptime()

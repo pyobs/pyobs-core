@@ -88,10 +88,11 @@ data taken after this lands.
 - [x] `min_counts` compares the median minus bias.
 - [x] Abort: `FlatField.abort()` now also calls `flat_fielder.abort()`, `FlatFielder.reset()` clears its abort event
       (item 6 confirmed: neither happened before).
-- [ ] Open: `counts_frame` default `(25, 25, 75, 75)` is read as (left, top, width, height), so it covers 25 to
-      100 %, off-centre. Left as it is (no config in the fleet sets it, but changing it moves every median).
-      Decide separately whether the default becomes `(25, 25, 50, 50)`.
-- [ ] Open: the callback is not called for the last counted flat, because the run finishes first. Left as it is.
+- [x] `counts_frame` default is now the centred half, `(25, 25, 50, 50)`. It was `(25, 25, 75, 75)`, read as
+      (left, top, width, height), so 25 to 100 % and off-centre. No config in the fleet sets it, so all medians
+      with the default move slightly.
+- [x] The callback is also called for the last counted flat (before, the run finished first and the CSV missed one
+      row per run).
 
 Done when: callback rows hold used exposure time and measured counts; abort during the sleep returns in under 1 s
 (module test: `abort()` reaches the flat fielder).

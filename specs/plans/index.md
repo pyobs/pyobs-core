@@ -433,3 +433,6 @@ Implementation plans, checklist-style. Newest at the bottom.
 - [2026-12-09-module-state-via-control-socket.md](2026-12-09-module-state-via-control-socket.md): control socket command
   `state` with the last published state per interface, `pyobsd state`, web-admin `api/state/`, roof row on the hub
   card. **proposed** (Repos: pyobs-core, pyobs-web-admin, pyobs-web-client)
+- [2026-12-18-flatfielder-improvements.md](2026-12-18-flatfielder-improvements.md): FlatFielder exposure time tracking
+  (callback data, saturation, model feedforward, adaptive sleep, publish only good flats, `functions` as
+  capabilities of `IFlatField`), pyobs-core#1201. **proposed** (Repos: pyobs-core, pyobs-monet, pyobs-portal)

@@ -1,0 +1,166 @@
+# Plan: FlatFielder, better exposure time tracking without losing robustness
+
+Status: proposed (2026-12-18), phase 0 implemented. Issue: pyobs/pyobs-core#1201.
+
+Repos: pyobs-core (all phases), pyobs-monet (config, outside the phases), pyobs-portal (script `functions`, manual).
+
+Facts are marked **[v]** (verified in code or data, 2026-12-18) or **[i]** (inferred or reported, not checked).
+
+## Summary
+
+The first sky-flat run of MONET/N with the KL4040 showed an exposure time that climbs very slowly, about 65 test
+frames before the flats start. That climb is mostly correct: the sky darkens by about x1.19 per minute at dusk.
+The real problems are elsewhere: the model was copied from another setup and was 3 to 4 times off, the callback
+logs wrong data (so the model cannot be refitted from it), the test phase wastes frames, and several small bugs.
+
+The plan has six phases, one PR each. Phase 0 builds a simulator, so that every later phase is checked against the
+current behavior first. Phases 1 to 3 change the algorithm in the order of risk. Phase 4 stops publishing flats that
+are off target. Phase 5 removes the duplicated `functions` between the `FlatField` module and `SkyFlatsScript`.
+
+Rule for all phases: failure handling stays as it is (low counts, bad images, camera errors, abort, missed twilight
+window). Every phase is shippable alone and can be reverted alone.
+
+## Findings
+
+Observed on 2026-12-17/18 (dusk, gf01 on MONET/N, `mn` log and archive):
+
+- **Slow climb is plausible** **[v]**: test frames at 0.05 s at 00:00 UTC, 0.83 s at 00:16 UTC (x16 in 16 min).
+- **Model 3 to 4 times off** **[v]**: clear 1x1 predicted 2.97 s at -4.45 deg, measured about 0.8 s.
+- **Sloan_i 1x1 skipped** **[v]**: the `Sloan_i` function was a copy of Sloan_r, predicted 10.15 s, which is above
+  `2 * max_exptime`, so `_wait` finished the task ("Missed flat-fielding time").
+- **Binning** **[v]**: 1x1 needs about 1.8 times the 2x2 exposure time (clear, g, r agree within 3%), not 4 times.
+  The config format without a binning layer divides by binning area (`exptimeeval.py`, `__call__`).
+- **First test frame saturated** **[v]**: 65535 median at 0.26 s (model 5 times off at the start).
+
+Problems in `pyobs/robotic/utils/skyflats/flatfielder.py`, ranked:
+
+1. **Callback data is wrong** **[v]** (`:560-581`). `_analyse_image` sets the next `self._exptime` (`:488`) before the
+   callback runs, so `exptime=` is the next one. `counts=self._target_count` (`:578`) is the target, not the measured
+   median. `_exptime_done` (`:562`) adds the next exposure time. These CSVs feed the fit of `functions`.
+2. **Model unused after WAITING** **[v]**. TESTING and RUNNING are pure feedback (`_calc_new_exptime`, `:524-539`),
+   so the correction always lags the sky.
+3. **Fixed 10 s sleep in TESTING** **[v]** (`:411`), with a full-frame test window (16 MP readout each time).
+4. **No saturation handling** **[v]** (`:527-536`).
+5. **`min_counts` compared with the raw median, bias included** **[v]** (`:479`).
+6. **Abort latency** **[i]**. The module has its own `_abort` and may never call `flat_fielder.abort()`
+   (`modules/flatfield/flatfield.py:205,254`), so `event_wait(self._abort, 10)` cannot be interrupted.
+   `reset()` may not clear `FlatFielder._abort`. Check first.
+7. **No model-based way out of TESTING** **[i]**. Broken frames loop until `@timeout(3600)`.
+8. **Off-target flats are published** **[v]**. `_flat_field` calls `_take_image(camera)` with `broadcast=True`
+   (`:557`) before `_analyse_image`; frames outside `allowed_offset_frac` are archived but not counted.
+9. **Small bugs** **[v]**:
+   - `_set_window` (`:450`): test frame `top` uses `width` instead of `height`.
+   - `_get_image_median` (`:515-519`): `width, height = data.shape` is swapped, `frame[0]` is applied to rows.
+   - `counts_frame` is read as (left, top, width, height), so the default `(25, 25, 75, 75)` is 25 to 100 %, not a
+     centred box.
+   - `:492` logs a fraction with `%%`; `:480` logs a float with `%d`; leftover docstring params.
+
+Not a problem **[i]**: noise of the median (about 1e6 pixels). No smoothing is needed.
+
+## Phase 0: simulator and characterization tests
+
+PR: tests only, no behavior change. There are no tests for `FlatFielder` itself today
+(`tests/modules/flatfield/test_flatfield.py` mocks it).
+
+- [x] Fake clock and observer with sun altitude linear in time (`tests/robotic/utils/skyflats/sim.py`).
+- [x] Mock camera: `bias + (target - bias) * t_exp / t_opt(h)`, clipped at saturation, with window, binning and
+      failure injection (saturated frames, camera error, unreadable image).
+- [x] Mock `vfs.read_image`; comm mock hands out the camera. Filter wheel and pointing are not simulated yet.
+- [x] Characterization tests (`test_flatfielder.py`): state sequence at dusk and dawn, exposure times inside
+      min/max, wrong model (5x too long, 5x too short), cloud dip, missed window at dusk and dawn, window passing
+      during RUNNING, factor limits 0.1 to 10, `denom <= 0`, bias subtraction, low counts, off-target frames,
+      callback, abort, reset, camera error.
+- [x] Five `xfail(strict=True)` tests for later phases: few test frames with a far-off model (3), saturated frames
+      end the run (3), callback data (1), `reset()` clears abort (1), test window `top` (1).
+
+Done when: the characterization tests pass on `develop` and run in CI.
+
+## Phase 1: bookkeeping, small bugs, abort
+
+PR 1. Low risk. Existing CSVs stay biased, so refit the `functions` from data taken after this lands.
+
+- [ ] Keep `exptime_used` and `exptime_next` apart. The callback gets `exptime_used`, the measured median and the
+      sun altitude at mid-exposure. `_exptime_done` adds the used one.
+- [ ] Fix the small bugs of item 9 (with tests on a non-square array and an asymmetric frame).
+- [ ] Decide and document the `counts_frame` format (left, top, right, bottom, or keep width/height and fix the
+      slice). Do not change the default silently: check configs in pyobs-monet first.
+- [ ] `min_counts` compares the median minus bias.
+- [ ] Abort: the module's `abort()` calls `flat_fielder.abort()`; `reset()` clears the event. First check whether
+      item 6 is real.
+
+Done when: callback rows hold used exposure time and measured counts; abort during the sleep returns in under 1 s.
+
+## Phase 2: saturation and model feedforward
+
+PR 2. Medium risk, bounded by clipping.
+
+- [ ] Saturation: if the median is at or above about 0.9 of the saturation level (header `DATAMAX` or `SATURATE`, or
+      a config value), force factor 0.1 and do not trust the median. No saturation value known: today's behavior.
+- [ ] Feedforward: `exptime_next = exptime_used * (target - bias) / (median - bias) * clip(f(h(t_next_mid)) /
+      f(h(t_used_mid)), 0.5, 2)`. `t_next_mid` uses the measured cycle overhead (sleep, readout, slew). Only the
+      slope of the model enters, the normalization cancels. Feedback still corrects any normalization error.
+- [ ] Config switch `feedforward: true` (default on after one observed night).
+
+Done when: the simulator tests for lag (dusk undershoot, dawn overshoot) and saturation pass, and a wrong slope
+cannot do worse than a factor 2 per step.
+
+## Phase 3: adaptive sleep and model-based exit
+
+PR 3. Highest risk at dawn. Enable at dusk first.
+
+- [ ] Keep a calibrated prior `k = exptime_measured / f(h_now)`, updated after every valid test frame.
+- [ ] In TESTING with state < 0: predict when `k * f(h(t))` reaches `min_exptime` (dusk) or `max_exptime` (dawn), and
+      sleep `clip(0.5 * t_pred, 10 s, 120 s)` with the abortable wait. Expected: 6 to 8 test frames instead of about
+      65 (**[i]**, estimate for the observed case).
+- [ ] Exit: if `k * f(h)` is far past the window (more than 4 times `max_exptime` at dusk, less than 0.25 times
+      `min_exptime` at dawn), finish. The margin stays wide on purpose.
+- [ ] Config `adaptive_sleep: dusk | both | off`, default `dusk`.
+
+Done when: model 5x and 0.2x off, cloud dip, constant saturated frames and frames at bias level all end in a
+defined state without an infinite loop, and no RUNNING exposure is outside min/max.
+
+## Phase 4: publish only good flats
+
+PR 4. Behavior change for the archive: off-target flats are no longer broadcast.
+
+- [ ] RUNNING takes frames with `broadcast=False`, analyses, and sends `NewImageEvent(filename, ImageType.SKYFLAT)`
+      only for good frames. `grab_data` broadcasts through `BaseCamera` (`modules/camera/basecamera.py:461`); the
+      event itself is a plain `NewImageEvent`, so the `FlatField` module can send it. **[i]** the archive and
+      pipeline only act on that event; check.
+- [ ] `FlatFielder` gets a callback or a coroutine to send it, because it holds no `comm`.
+- [ ] Rejected frames stay on the file server, unarchived. Log their filenames.
+
+Done when: a frame with `frac > allowed_offset_frac` produces no `NewImageEvent`, and a good one does.
+
+## Phase 5: functions as capabilities
+
+PR 5. Interface change in `IFlatField`.
+
+- [ ] `FlatFieldCapabilities` dataclass (`functions`, `min_exptime`, `max_exptime`), `IFlatField.capabilities =
+      FlatFieldCapabilities`, like `WindowCapabilities` in `IWindow`.
+- [ ] `FlatField` advertises them from its `flat_fielder` config (single source of truth).
+- [ ] `SkyFlatsScript.run` reads them with `get_capabilities(IFlatField)` for `Scheduler`. The script's own
+      `functions`, `min_exptime`, `max_exptime` stay as optional override; the latter two become `None`-able
+      (their defaults 0.5 and 5 look like real settings). Portal form (`pyobs-portal/.../schema.py`) shows them as
+      optional.
+- [ ] Modules that advertise nothing return `None`: the script falls back to its own fields.
+
+Done when: tests cover module values used if unset, script values win if set, and fallback if nothing is advertised.
+
+## Outside the phases
+
+- **pyobs-monet** `config/north/monet/flatfield.yaml` **[v]**: new fitted `functions` (nested binning, then filter;
+  clear, Sloan_g/r/i; 1x1 and 2x2; Sloan_i 1x1 estimated). Done in the working tree, not committed.
+- **pyobs-portal**: paste the same `functions` into the script's `functions` field and check `min_exptime` and
+  `max_exptime` against the module. Manual. Obsolete after phase 5.
+- **Test window**: after the `top` fix in phase 1, use a central `test_frame` instead of full frame in the MONET/N
+  config.
+- **Refit**: after phase 1, refit `functions` from a few nights of corrected data. One evening gives only a few
+  tenths of a degree of sun altitude per filter, so the fitted slopes (about 1.27) hold for this regime only.
+
+## Risks and open points
+
+- Saturation level per camera is not always known: phase 2 then keeps today's behavior.
+- Dawn windows are short: phase 3 caps the sleep at 120 s and is off at dawn by default.
+- Item 6 (abort) is **[i]**: confirm in phase 1 before changing it.
+- Phase 4 changes what reaches the archive. Tell archive users before the release.

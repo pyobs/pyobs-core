@@ -3,7 +3,7 @@ from typing import Any
 
 from astropy.coordinates import SkyCoord
 
-from pyobs.interfaces import AcquisitionResult, IAcquisition, IAutonomous, IPointingRaDec, IPointingSeries, IRunning
+from pyobs.interfaces import AcquisitionResult, IAcquisition, IAutonomous, IPointingRaDec, IRunning
 from pyobs.interfaces.IRunning import RunningState
 from pyobs.modules import Module
 from pyobs.utils import exceptions as exc
@@ -115,11 +115,8 @@ class PointingSeries(Module, IAutonomous):
             #  process result
             await self._process_acquisition(acq)
 
-            # if telescope implements IPointingSeries, let it know
-            async with self.safe_proxy(self._telescope, IPointingSeries) as telescope:
-                if telescope:
-                    await telescope.add_pointing_measurement()
-
+            # the acquisition module records the converged pointing itself (IPointingSeries.add_pointing_measurement),
+            # so it must not be added again here, or every point ends up in the pointing data twice
             return True
 
         except (ValueError, exc.PyobsError):

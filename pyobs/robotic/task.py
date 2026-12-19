@@ -47,10 +47,6 @@ class Task(PolymorphicBaseModel):
     static_target: Target | None = Field(default=None, alias="target")
     script: dict[str, Any] = Field(default_factory=dict)
     active: bool = True
-    updated_at: str | None = None
-    """Last-modification timestamp as emitted by pyobs-portal (DB-derived ``updated_at``,
-    added in pyobs-portal#84). Carried for round-trip fidelity so the strict ``Task``
-    model (``extra="forbid"``) accepts the field the portal now sends; not used by pyobs itself."""
 
     _resolved_target: Target | None = PrivateAttr(default=None)
     _cant_run_reason: str | None = None
@@ -160,11 +156,6 @@ class Project(BaseModel):
     name: str = ""
     priority: float | None = Field(ge=0.0, le=9999.0, default=1.0)
     users: list[str] = Field(default_factory=list)
-    public: bool = False  # ingest backend `public` flag; default keeps old backends valid
-    updated_at: str | None = None
-    """Last-modification timestamp as emitted by pyobs-portal (DB-derived ``updated_at``,
-    added in pyobs-portal#134). Carried for round-trip fidelity so the strict ``Project`` model
-    (``extra="forbid"``) accepts the field the portal now sends; not used by pyobs itself."""
 
 
 __all__ = ["Task", "TaskData", "Project"]

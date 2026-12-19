@@ -13,14 +13,14 @@ def make_task(**kwargs: object) -> Task:
 
 
 def test_exclude_flat_set_drops_field() -> None:
-    d = make_task().model_dump(exclude={"updated_at"})
-    assert "updated_at" not in d
+    d = make_task().model_dump(exclude={"active"})
+    assert "active" not in d
     assert "id" in d
 
 
 def test_exclude_flat_dict_true_matches_set_form() -> None:
     t = make_task()
-    assert t.model_dump(exclude={"updated_at": True}) == t.model_dump(exclude={"updated_at"})
+    assert t.model_dump(exclude={"active": True}) == t.model_dump(exclude={"active"})
 
 
 def test_include_keeps_only_named_fields_plus_class() -> None:
@@ -112,7 +112,6 @@ def test_plain_dump_unchanged_for_task() -> None:
         "static_target": None,
         "script": {},
         "active": True,
-        "updated_at": None,
         "class": "pyobs.robotic.task.Task",
     }
 

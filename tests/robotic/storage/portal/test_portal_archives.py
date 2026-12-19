@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 import astropy.units as u
 import pytest
 from astropy.time import TimeDelta
+from pydantic import ValidationError
 
 from pyobs.robotic import Task
 from pyobs.robotic.instruments import InstrumentCapabilities
@@ -118,50 +119,6 @@ async def test_task_get_projects_from_portal(mocker) -> None:
 
 
 @pytest.mark.asyncio
-async def test_task_get_projects_from_portal_accepts_public(mocker) -> None:
-    """Projects with the portal `public` flag ingest without a strict-model ValidationError."""
-    archive = make_task_archive()
-    mocker.patch(
-        "pyobs.robotic.storage.portal.taskarchive.http_request_paginated",
-        AsyncMock(
-            return_value=[
-                {"code": "public", "name": "Public", "priority": 1.0, "public": True},
-                {"code": "private", "name": "Private", "priority": 1.0, "public": False},
-            ]
-        ),
-    )
-    result = await archive._get_projects()
-    assert len(result) == 2
-    assert result[0].code == "public"
-    assert result[0].public is True
-    assert result[1].code == "private"
-    assert result[1].public is False
-
-
-@pytest.mark.asyncio
-async def test_task_get_projects_from_portal_accepts_updated_at(mocker) -> None:
-    """Projects with the portal `updated_at` field (pyobs-portal#134, pyobs-core#848) ingest
-    without a strict-model ValidationError, and the value round-trips."""
-    archive = make_task_archive()
-    mocker.patch(
-        "pyobs.robotic.storage.portal.taskarchive.http_request_paginated",
-        AsyncMock(
-            return_value=[
-                {
-                    "code": "test",
-                    "name": "Test",
-                    "priority": 1.0,
-                    "updated_at": "2026-08-20T17:59:29.526066Z",
-                }
-            ]
-        ),
-    )
-    result = await archive._get_projects()
-    assert len(result) == 1
-    assert result[0].updated_at == "2026-08-20T17:59:29.526066Z"
-
-
-@pytest.mark.asyncio
 async def test_task_get_tasks_from_portal(mocker) -> None:
     archive = make_task_archive()
     mock = mocker.patch(
@@ -175,17 +132,110 @@ async def test_task_get_tasks_from_portal(mocker) -> None:
 
 
 @pytest.mark.asyncio
-async def test_task_get_tasks_from_portal_accepts_updated_at(mocker) -> None:
-    """Tasks with the portal `updated_at` field (pyobs-portal#84) ingest without a
-    strict-model ValidationError, and the value round-trips."""
+async def test_task_get_tasks_requests_schedulable(mocker) -> None:
+    """The scheduler asks for schedulable tasks only, so the portal can leave out e.g. tasks of
+    projects with a used-up allocation (pyobs-core#1200, pyobs-portal#251)."""
+    archive = make_task_archive()
+    mock = mocker.patch(
+        "pyobs.robotic.storage.portal.taskarchive.http_request_paginated",
+        AsyncMock(return_value=[]),
+    )
+    await archive._get_tasks()
+    assert mock.call_args[0][1] == "http://localhost:8000/api/tasks/?schedulable=true"
+
+
+@pytest.mark.asyncio
+async def test_task_get_tasks_follows_next_link(mocker) -> None:
+    """The parameter is part of the first URL; later pages come from the portal's ``next`` link."""
+    archive = make_task_archive()
+    request = mocker.patch(
+        "pyobs.utils.http.http_request_with_retries",
+        AsyncMock(
+            side_effect=[
+                {
+                    "results": [{"id": 1, "name": "t1", "duration": 300}],
+                    "next": "http://localhost:8000/api/tasks/?page=2&schedulable=true",
+                },
+                {"results": [{"id": 2, "name": "t2", "duration": 300}], "next": None},
+            ]
+        ),
+    )
+    result = await archive._get_tasks()
+    assert [t.id for t in result] == [1, 2]
+    assert request.call_args_list[0][0][1] == "http://localhost:8000/api/tasks/?schedulable=true"
+    assert request.call_args_list[1][0][1] == "http://localhost:8000/api/tasks/?page=2&schedulable=true"
+
+
+@pytest.mark.asyncio
+async def test_task_get_projects_ignores_unknown_fields(mocker) -> None:
+    """Fields the portal adds to projects (here pyobs-portal#251's allocation fields) are ignored
+    instead of failing every poll, and stay out of ``model_dump()`` and thus the change
+    comparison in ``_update()``."""
     archive = make_task_archive()
     mocker.patch(
         "pyobs.robotic.storage.portal.taskarchive.http_request_paginated",
-        AsyncMock(return_value=[{"id": 1, "name": "t1", "duration": 300, "updated_at": "2026-08-20T17:59:29.526066Z"}]),
+        AsyncMock(
+            return_value=[
+                {
+                    "code": "test",
+                    "name": "Test",
+                    "priority": 1.0,
+                    "public": True,
+                    "updated_at": "2026-08-20T17:59:29.526066Z",
+                    "allocation_hours": 10.0,
+                    "used_hours": 2.5,
+                    "exhausted": False,
+                }
+            ]
+        ),
+    )
+    result = await archive._get_projects()
+    assert result[0].code == "test"
+    assert result[0].model_dump().keys().isdisjoint({"public", "updated_at", "used_hours"})
+
+
+@pytest.mark.asyncio
+async def test_task_get_tasks_ignores_unknown_top_level_fields(mocker) -> None:
+    archive = make_task_archive()
+    mocker.patch(
+        "pyobs.robotic.storage.portal.taskarchive.http_request_paginated",
+        AsyncMock(
+            return_value=[
+                {"id": 1, "name": "t1", "duration": 300, "updated_at": "2026-08-20T17:59:29.526066Z", "new_field": 1}
+            ]
+        ),
     )
     result = await archive._get_tasks()
-    assert len(result) == 1
-    assert result[0].updated_at == "2026-08-20T17:59:29.526066Z"
+    assert result[0].name == "t1"
+    assert result[0].model_dump().keys().isdisjoint({"updated_at", "new_field"})
+
+
+@pytest.mark.asyncio
+async def test_task_get_tasks_rejects_unknown_nested_fields(mocker) -> None:
+    """Nested targets/constraints/merits are pyobs-core types and keep ``extra="forbid"`` on
+    purpose; only the portal-owned top level is forward compatible."""
+    archive = make_task_archive()
+    mocker.patch(
+        "pyobs.robotic.storage.portal.taskarchive.http_request_paginated",
+        AsyncMock(
+            return_value=[
+                {
+                    "id": 1,
+                    "name": "t1",
+                    "duration": 300,
+                    "target": {
+                        "class": "pyobs.robotic.scheduler.targets.SiderealTarget",
+                        "name": "Kochab",
+                        "ra": 222.676,
+                        "dec": 74.155,
+                        "new_target_field": 1,
+                    },
+                }
+            ]
+        ),
+    )
+    with pytest.raises(ValidationError, match="new_target_field"):
+        await archive._get_tasks()
 
 
 # ── PortalObservationArchive ─────────────────────────────────────────────────
@@ -462,35 +512,17 @@ async def test_obs_get_observations_builds_params(mocker) -> None:
 
 
 @pytest.mark.asyncio
-async def test_obs_get_observations_tolerates_portal_archive_url(mocker) -> None:
-    """pyobs-portal's ObservationSerializer emits a computed ``archive_url`` per row
-    (pyobs-portal#82) -- None for the pending/in_progress states Mastermind fetches, a deep
-    link for terminal ones. Observation declares the field so the payload still validates
-    under ``extra="forbid"``; a validation error here used to be swallowed by
-    ``_check_for_changes`` and stall the poll loop forever."""
+async def test_obs_get_observations_ignores_unknown_fields(mocker) -> None:
     archive = make_obs_archive()
     mocker.patch(
         "pyobs.robotic.storage.portal.observationarchive.http_request_paginated",
         AsyncMock(
-            return_value=[
-                dict(OBS_DICT, id="obs-1", archive_url=None),
-                dict(
-                    OBS_DICT,
-                    id="obs-2",
-                    state="completed",
-                    archive_url="https://archive.example/?start=2025-11-03T22%3A55%3A00&end=2025-11-03T23%3A10%3A00&OBSNUM=20260810-001",
-                ),
-            ]
+            return_value=[dict(OBS_DICT, id="obs-1", archive_url="https://archive.example/?OBSNUM=1", new_field=1)]
         ),
     )
-
     result = await archive.get_observations()
-
-    assert len(result) == 2
-    assert result[0].archive_url is None
-    assert result[1].archive_url == (
-        "https://archive.example/?start=2025-11-03T22%3A55%3A00&end=2025-11-03T23%3A10%3A00&OBSNUM=20260810-001"
-    )
+    assert len(result) == 1
+    assert result[0].model_dump().keys().isdisjoint({"archive_url", "new_field"})
 
 
 @pytest.mark.asyncio

@@ -106,18 +106,6 @@ def test_changed_task_ids_ignores_private_attr_mutation() -> None:
     assert changed == set()
 
 
-def test_changed_task_ids_ignores_updated_at() -> None:
-    # updated_at is a portal-side save timestamp, not scheduling content -- a no-op re-save
-    # (e.g. an unchanged DRF PATCH) bumps it without changing anything that matters for
-    # scheduling, and must not be reported as a content change.
-    task_before = DummyTask(id=1, name="t1", duration=100, updated_at="2026-01-01T00:00:00Z")
-    task_after = DummyTask(id=1, name="t1", duration=100, updated_at="2026-01-02T00:00:00Z")
-
-    changed = Scheduler._changed_task_ids([task_before], [task_after])
-
-    assert changed == set()
-
-
 # ── helpers ──────────────────────────────────────────────────────────────────
 
 
@@ -389,12 +377,8 @@ async def test_update_schedule_removed_task_triggers_update_without_consulting_s
             Project(code="P1", name="Project 1", users=["alice"]),
             Project(code="P1", name="Project 1", users=["alice", "bob"]),
         ),
-        (
-            Project(code="P1", name="Project 1", public=False),
-            Project(code="P1", name="Project 1", public=True),
-        ),
     ],
-    ids=["priority", "users", "public"],
+    ids=["priority", "users"],
 )
 async def test_update_schedule_project_content_change_triggers_update(old_project, new_project) -> None:
     scheduler = make_scheduler()
@@ -418,24 +402,6 @@ async def test_update_schedule_project_and_tasks_unchanged_skips_update() -> Non
     scheduler._projects = [Project(code="P1", name="Project 1", priority=1.0)]
     scheduler._task_archive.get_schedulable_tasks = AsyncMock(return_value=[task1])
     scheduler._task_archive.get_projects = AsyncMock(return_value=[Project(code="P1", name="Project 1", priority=1.0)])
-
-    await scheduler._update_schedule()
-
-    assert scheduler._need_update is False
-
-
-@pytest.mark.asyncio
-async def test_update_schedule_project_updated_at_only_change_skips_update() -> None:
-    # updated_at is a portal-side save timestamp, not scheduling content -- a no-op re-save of a
-    # project must not force a reschedule on its own.
-    scheduler = make_scheduler()
-    task1 = DummyTask(id=1, name="t1", duration=100)
-    scheduler._tasks = [task1]
-    scheduler._projects = [Project(code="P1", name="Project 1", updated_at="2026-01-01T00:00:00Z")]
-    scheduler._task_archive.get_schedulable_tasks = AsyncMock(return_value=[task1])
-    scheduler._task_archive.get_projects = AsyncMock(
-        return_value=[Project(code="P1", name="Project 1", updated_at="2026-01-02T00:00:00Z")]
-    )
 
     await scheduler._update_schedule()
 

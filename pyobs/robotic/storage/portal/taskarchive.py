@@ -6,6 +6,7 @@ from urllib.parse import urljoin
 import aiohttp
 
 from pyobs.robotic.instruments import InstrumentCapabilities
+from pyobs.robotic.storage.portal._validation import validate_portal_payload
 from pyobs.robotic.storage.taskarchive import TaskArchive
 from pyobs.robotic.task import Project, Task
 from pyobs.utils.http import LogThrottle, http_request_paginated, http_request_with_retries
@@ -130,17 +131,15 @@ class PortalTaskArchive(TaskArchive):
         ``model_dump()`` rather than pydantic ``==``, which also compares runtime attributes (e.g.
         ``Task._cant_run_reason`` set by ``can_run()``) and would flag unchanged tasks as changed
         on every poll; it is keyed by ID so that a stable reordering of the same items (e.g. an
-        unordered portal queryset) is not mistaken for a change. ``updated_at`` is excluded from
-        both comparisons via ``exclude=`` so a no-op re-save doesn't trigger a re-download/
-        reschedule cascade (see pyobs-core#856).
+        unordered portal queryset) is not mistaken for a change. Portal-only fields such as
+        ``updated_at`` are dropped by `validate_portal_payload` and never reach the comparison, so
+        a no-op re-save doesn't trigger a reschedule (see pyobs-core#856).
         """
         projects = await self._get_projects()
         tasks = await self._get_tasks()
-        if {p.code: p.model_dump(exclude={"updated_at"}) for p in projects} != {
-            p.code: p.model_dump(exclude={"updated_at"}) for p in self._projects
-        } or {t.id: t.model_dump(exclude={"updated_at"}) for t in tasks} != {
-            t.id: t.model_dump(exclude={"updated_at"}) for t in self._tasks
-        }:
+        if {p.code: p.model_dump() for p in projects} != {p.code: p.model_dump() for p in self._projects} or {
+            t.id: t.model_dump() for t in tasks
+        } != {t.id: t.model_dump() for t in self._tasks}:
             self._projects = projects
             self._tasks = tasks
             self._last_update = Time.now()
@@ -163,12 +162,20 @@ class PortalTaskArchive(TaskArchive):
     async def _get_projects(self) -> list[Project]:
         """Fetch projects from portal."""
         projects = await http_request_paginated(self._session, urljoin(self._url, "/api/projects/"), strict=True)
-        return [self.pyobs_model_validate(Project, project) for project in projects]
+        return [validate_portal_payload(self, Project, project) for project in projects]
 
     async def _get_tasks(self) -> list[Task]:
-        """Fetch tasks from portal."""
-        tasks = await http_request_paginated(self._session, urljoin(self._url, "/api/tasks/"), strict=True)
-        return [self.pyobs_model_validate(Task, task) for task in tasks]
+        """Fetch schedulable tasks from portal.
+
+        ``schedulable=true`` lets the portal leave out tasks that must not be scheduled (e.g. of
+        projects whose time allocation is used up, pyobs-portal#251), while the plain endpoint keeps
+        listing them for the web UI. Later pages follow the portal's ``next`` links, which carry
+        the query string along.
+        """
+        tasks = await http_request_paginated(
+            self._session, urljoin(self._url, "/api/tasks/?schedulable=true"), strict=True
+        )
+        return [validate_portal_payload(self, Task, task) for task in tasks]
 
     async def last_changed(self) -> Time | None:
         """Returns time when last time any tasks changed (as observed by this archive).

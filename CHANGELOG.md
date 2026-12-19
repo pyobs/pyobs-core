@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries were converted from the former CHANGELOG.rst.
 
+## [2.45.0] - 2026-12-19
+
+### Added
+
+- `PortalTaskArchive` requests `/api/tasks/?schedulable=true`, so the portal can leave out tasks that must not be
+  scheduled, e.g. tasks of projects whose time allocation is used up (#1200, pyobs-portal#251). A portal without the
+  parameter ignores it and returns all tasks as before.
+
+### Changed
+
+- The portal archives validate tasks, projects and observations through the new `validate_portal_payload()`, which
+  ignores unknown top-level fields. A field the portal adds no longer makes every poll fail on sites with an older
+  pyobs-core. The model classes keep `extra="forbid"`, so hand-written YAML tasks still fail on typos, and so do
+  unknown fields in nested targets, constraints and merits.
+- A change of a project's `public` flag no longer triggers a replan.
+
+### Removed
+
+- `Task.updated_at`, `Project.updated_at`, `Project.public` and `Observation.archive_url`. They existed only so the
+  portal's payloads validated under `extra="forbid"`, and pyobs never read them.
+
 ## [2.42.0] - 2026-12-16
 
 ### Added

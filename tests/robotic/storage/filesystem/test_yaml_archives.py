@@ -10,6 +10,7 @@ import yaml
 from astroplan import Observer
 from astropy.coordinates import EarthLocation
 from astropy.time import TimeDelta
+from pydantic import ValidationError
 
 from pyobs.robotic import Task
 from pyobs.robotic.observation import Observation, ObservationList, ObservationState
@@ -320,3 +321,14 @@ async def test_yaml_task_archive_last_changed_returns_none(tmp_path) -> None:
     archive = make_task_archive(tmp_path)
     result = await archive.last_changed()
     assert result is None
+
+
+@pytest.mark.asyncio
+async def test_yaml_task_archive_rejects_unknown_field(tmp_path) -> None:
+    """Hand-written task files keep ``extra="forbid"``, so typos fail loudly. Only the portal
+    archives ignore unknown fields (pyobs-core#1200)."""
+    (tmp_path / "task1.yaml").write_text(TASK_YAML + "durration: 600\n")
+    archive = make_task_archive(tmp_path)
+
+    with pytest.raises(ValidationError, match="durration"):
+        await archive.get_schedulable_tasks()

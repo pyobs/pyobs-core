@@ -87,6 +87,10 @@ class Pipeline(Object, PipelineMixin):
         if normalize:
             combined = combined.divide(np.median(combined.data), handle_meta="first_found")
 
+        # drop the scatter of the stack: it is as large as the data itself, so a 4096x4096 master no longer fits through
+        # the archive's upload limit, and nothing reads it (calibration only uses the master's data)
+        combined.uncertainty = None
+
         # to Image and copy header
         image = Image.from_ccddata(combined)
 

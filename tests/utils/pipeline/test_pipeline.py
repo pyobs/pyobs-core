@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import io
 from typing import Any
 
+import numpy as np
 import pytest
+from astropy.io import fits
 
 from pyobs.images import Image
 from pyobs.robotic.utils.archive import Archive, FrameInfo
@@ -152,3 +155,35 @@ async def test_find_master_no_candidates_returns_none() -> None:
     result = await Pipeline.find_master(archive, ImageType.DARK, Time("2024-01-01T12:00:01"), "cam1", "1x1")
 
     assert result is None
+
+
+def _calib_image(name: str, value: float) -> Image:
+    image = Image(data=np.full((20, 30), value, dtype=np.uint16))
+    image.header["FNAME"] = f"{name}.fits.fz"
+    return image
+
+
+def test_combine_calib_images_has_no_uncertainty() -> None:
+    images = [_calib_image(f"bias{i}", 100.0 + i) for i in range(3)]
+
+    master = Pipeline._combine_calib_images(images)
+
+    # the stack's scatter doubles the size of the master and is not used by anything
+    assert master.safe_uncertainty is None
+    assert master.data.dtype == np.float32
+    assert master.header["RLEVEL"] == 1
+
+
+def test_combine_calib_images_file_has_no_uncert_extension() -> None:
+    images = [_calib_image(f"flat{i}", 1000.0 + i) for i in range(3)]
+
+    master = Pipeline._combine_calib_images(images, normalize=True, method="median")
+
+    with io.BytesIO() as bio:
+        master.writeto(bio)
+        bio.seek(0)
+        with fits.open(bio) as hdus:
+            names = [hdu.name for hdu in hdus]
+
+    assert "UNCERT" not in names
+    assert master.data.shape == (20, 30)

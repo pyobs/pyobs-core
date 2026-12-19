@@ -262,6 +262,12 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
   destination, but only for real FITS images (FITS filename suffix, parseable content, and an HDU
   with image data of at least two dimensions). `image_type` is taken from `IMAGETYP`.
 
+### Changed
+
+- `SolarElevationConstraint.min_elevation` and `max_elevation` are optional (`None` = no limit), since
+  usually only one is needed. Defaults: no minimum, maximum -18. Stored values stay valid; -90 and 90
+  are normalised to `None`.
+
 ## [2.31.0] - 2026-11-27
 
 ### Added

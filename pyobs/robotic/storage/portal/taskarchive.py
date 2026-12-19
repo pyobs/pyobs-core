@@ -6,6 +6,7 @@ from urllib.parse import urljoin
 import aiohttp
 
 from pyobs.robotic.instruments import InstrumentCapabilities
+from pyobs.robotic.storage.portal._validation import validate_portal_payload
 from pyobs.robotic.storage.taskarchive import TaskArchive
 from pyobs.robotic.task import Project, Task
 from pyobs.utils.http import LogThrottle, http_request_paginated, http_request_with_retries
@@ -163,12 +164,20 @@ class PortalTaskArchive(TaskArchive):
     async def _get_projects(self) -> list[Project]:
         """Fetch projects from portal."""
         projects = await http_request_paginated(self._session, urljoin(self._url, "/api/projects/"), strict=True)
-        return [self.pyobs_model_validate(Project, project) for project in projects]
+        return [validate_portal_payload(self, Project, project) for project in projects]
 
     async def _get_tasks(self) -> list[Task]:
-        """Fetch tasks from portal."""
-        tasks = await http_request_paginated(self._session, urljoin(self._url, "/api/tasks/"), strict=True)
-        return [self.pyobs_model_validate(Task, task) for task in tasks]
+        """Fetch schedulable tasks from portal.
+
+        ``schedulable=true`` lets the portal leave out tasks that must not be scheduled (e.g. of
+        projects whose time allocation is used up, pyobs-portal#251), while the plain endpoint keeps
+        listing them for the web UI. Later pages follow the portal's ``next`` links, which carry
+        the query string along.
+        """
+        tasks = await http_request_paginated(
+            self._session, urljoin(self._url, "/api/tasks/?schedulable=true"), strict=True
+        )
+        return [validate_portal_payload(self, Task, task) for task in tasks]
 
     async def last_changed(self) -> Time | None:
         """Returns time when last time any tasks changed (as observed by this archive).

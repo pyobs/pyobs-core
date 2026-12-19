@@ -9,6 +9,7 @@ import aiohttp
 
 from pyobs.robotic import ObservationArchive, Task, TaskArchive
 from pyobs.robotic.observation import Observation, ObservationList, ObservationState
+from pyobs.robotic.storage.portal._validation import validate_portal_payload
 from pyobs.utils.http import LogThrottle, http_request_paginated, http_request_with_retries
 from pyobs.utils.time import Time
 
@@ -305,7 +306,7 @@ class PortalObservationArchive(ObservationArchive):
         if end_after is not None:
             params["end_after"] = end_after.isot
         observations = await http_request_paginated(self._session, url, params=params, strict=True)
-        return ObservationList([self.pyobs_model_validate(Observation, obs) for obs in observations])
+        return ObservationList([validate_portal_payload(self, Observation, obs) for obs in observations])
 
 
 __all__ = ["PortalObservationArchive"]

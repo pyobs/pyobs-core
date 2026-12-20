@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries were converted from the former CHANGELOG.rst.
 
+## [2.45.2] - 2026-12-20
+
+### Fixed
+
+- The scheduler plans after the end of the currently running observation instead of on top of it, and ignores a stale
+  `in_progress` observation (end in the past, e.g. left behind by a killed Mastermind) instead of planning into the
+  past. The planning range is now counted from the corrected start.
+- The portal, memory and filesystem observation archives return the `in_progress` observation with the latest end as
+  the current one, so a stale leftover no longer hides the one that is really running.
+- `Mastermind` marks the running observation as aborted (with its end time) and sends a `TaskFailedEvent` when the
+  module is stopped. Before, it stayed `in_progress` in the portal. Observations still `in_progress` after a crash or
+  kill are marked as aborted when `Mastermind` starts.
+- The same works for a `Mastermind` in a `MultiModule` that closes a shared archive. New hook
+  `Module.before_close()`, called at the start of `Module.close()` and, for all sub-modules, before
+  `MultiModule.close()` cancels or closes anything.
+
 ## [2.45.1] - 2026-12-20
 
 ### Fixed

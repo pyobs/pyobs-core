@@ -436,3 +436,10 @@ Implementation plans, checklist-style. Newest at the bottom.
 - [2026-12-18-flatfielder-improvements.md](2026-12-18-flatfielder-improvements.md): FlatFielder exposure time tracking
   (callback data, saturation, model feedforward, adaptive sleep, publish only good flats, `functions` as
   capabilities of `IFlatField`), pyobs-core#1201. **proposed** (Repos: pyobs-core, pyobs-monet, pyobs-portal)
+- [2026-12-20-scheduler-start-after-running-observation.md](2026-12-20-scheduler-start-after-running-observation.md):
+  scheduler start must be after the running observation's end and never in the past (inverted comparison in
+  `_schedule_worker`, latest-ending in_progress in portal/memory/filesystem backends). **implemented**
+  (Repos: pyobs-core)
+- [2026-12-20-mastermind-abort-state.md](2026-12-20-mastermind-abort-state.md): Mastermind writes ABORTED for the
+  running observation on shutdown (from `close()`, before the archive closes) and aborts stale `in_progress`
+  observations at startup. **proposed** (Repos: pyobs-core)

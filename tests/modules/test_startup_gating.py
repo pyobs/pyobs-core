@@ -5,11 +5,12 @@ helper that transitions a module out of it once open() has fully finished.
 from __future__ import annotations
 
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from pyobs.interfaces import IAbortable, IStartStop
-from pyobs.modules import Module
+from pyobs.modules import Module, MultiModule
 from pyobs.utils import exceptions as exc
 from pyobs.utils.enums import ModuleState
 
@@ -109,3 +110,45 @@ async def test_startup_reaches_ready_on_module_implementing_istartstop() -> None
 
     await module.execute("start", sender="tester")
     assert module.running is True
+
+
+# ── before_close ─────────────────────────────────────────────────────────────
+
+
+class _ClosingModule(Module):
+    def __init__(self, calls: list[str], **kwargs: Any):
+        Module.__init__(self, **kwargs)
+        self._calls = calls
+
+    async def before_close(self) -> None:
+        self._calls.append("before_close")
+
+
+@pytest.mark.asyncio
+async def test_close_calls_before_close_first(mocker) -> None:
+    calls: list[str] = []
+    module = _ClosingModule(calls)
+    mocker.patch("pyobs.modules.module.Object.close", new=AsyncMock(side_effect=lambda *_: calls.append("close")))
+
+    await module.close()
+
+    assert calls == ["before_close", "close"]
+
+
+@pytest.mark.asyncio
+async def test_multimodule_calls_before_close_of_all_submodules_before_closing_anything(mocker) -> None:
+    calls: list[str] = []
+    shared = MagicMock()
+    shared.close = AsyncMock(side_effect=lambda: calls.append("shared closed"))
+    failing = MagicMock()
+    failing.before_close = AsyncMock(side_effect=RuntimeError("boom"))
+    good = MagicMock()
+    good.before_close = AsyncMock(side_effect=lambda: calls.append("good before_close"))
+    mm = MagicMock()
+    mm._modules = {"a": failing, "b": good}
+    mm._child_objects = [shared]
+    mocker.patch("pyobs.modules.module.Module.close", new=AsyncMock())
+
+    await MultiModule.close(mm)
+
+    assert calls == ["good before_close", "shared closed"]

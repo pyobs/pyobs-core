@@ -76,11 +76,16 @@ class MemoryObservationArchive(ObservationArchive):
         Returns:
             IN_PROGRESS observation, or None.
         """
-        for obs in self._observations:
-            if obs.state == ObservationState.IN_PROGRESS:
-                if task_archive is not None:
-                    await obs.fetch_task(task_archive)
-                return obs
+        # latest end wins, so a stale IN_PROGRESS leftover never hides the one really running
+        running = sorted(
+            (obs for obs in self._observations if obs.state == ObservationState.IN_PROGRESS),
+            key=lambda o: o.end,
+            reverse=True,
+        )
+        for obs in running:
+            if task_archive is not None:
+                await obs.fetch_task(task_archive)
+            return obs
         return None
 
     async def update_observation(self, observation: Observation) -> None:

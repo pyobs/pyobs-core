@@ -332,3 +332,15 @@ async def test_yaml_task_archive_rejects_unknown_field(tmp_path) -> None:
 
     with pytest.raises(ValidationError, match="durration"):
         await archive.get_schedulable_tasks()
+
+
+@pytest.mark.asyncio
+async def test_get_current_observation_prefers_latest_end_among_in_progress(tmp_path) -> None:
+    archive = make_obs_archive(tmp_path)
+    stale = make_obs(make_task(1), end=OBS_START + TimeDelta(300 * u.second), state=ObservationState.IN_PROGRESS)
+    current = make_obs(make_task(2), end=OBS_START + TimeDelta(900 * u.second), state=ObservationState.IN_PROGRESS)
+    await archive.add_observations(ObservationList([current, stale]))
+
+    result = await archive.get_current_observation(time=NIGHT)
+    assert result is not None
+    assert result.task.id == 2

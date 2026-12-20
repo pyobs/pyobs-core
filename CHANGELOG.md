@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries were converted from the former CHANGELOG.rst.
 
+## [2.46.2] - 2026-12-20
+
+### Fixed
+
+- `Reduction` no longer stores a science frame for which no calibration frames were found. It was stored unchanged,
+  but with `RLEVEL = 1`. Such frames are now counted as failed.
+- `TransitMerit` and `TransitImagingScript` mixed BJD(TDB) and observatory time. The start window was cut by up to
+  ~8 min (short eclipses could have none at all), and the end time and estimated duration were off by the same amount.
+  All three are in observatory time now. `TransitMerit.transit_time()` and `end_time()` need a target and return UTC,
+  `days_since_jd0()` is removed. Ingress/over values that were widened as a workaround can be reduced again.
+
 ## [2.46.1] - 2026-12-20
 
 ### Fixed

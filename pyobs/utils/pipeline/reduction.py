@@ -8,6 +8,7 @@ import statistics
 from typing import Any
 
 from pyobs.images import Image
+from pyobs.images.meta import CalibrationFailed
 from pyobs.object import get_object
 from pyobs.robotic.utils.archive import Archive, FrameInfo
 from pyobs.utils.enums import ImageType
@@ -345,6 +346,11 @@ class Reduction(ReductionBase):
 
                 # calibrate
                 calibrated = await self._pipeline.calibrate(image)
+
+                # without calibration frames, the image is still raw and must not be stored as reduced
+                failed = calibrated.get_meta_safe(CalibrationFailed)
+                if failed is not None:
+                    raise ValueError(f"Could not calibrate image: {failed.reason}")
 
                 # save/upload
                 to_store = self._prepare_for_storage(calibrated)

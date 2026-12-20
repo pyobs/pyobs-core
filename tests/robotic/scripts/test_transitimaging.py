@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import astropy.units as u
 import pytest
@@ -16,6 +16,8 @@ from pyobs.robotic.scripts.imaging.transitimaging import TransitImagingScript
 from pyobs.robotic.task import TaskData
 from pyobs.utils.enums import ImageType
 from pyobs.utils.time import Time
+
+TARGET = SiderealTarget(name="WASP-12", ra=97.637, dec=29.672)
 
 # ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -45,11 +47,9 @@ def make_task_data(merit: TransitMerit | None = None) -> TaskData:
         name="transit_task",
         duration=3600,
         merits=merits,
-        target=SiderealTarget(name="WASP-12", ra=97.637, dec=29.672),
+        target=TARGET,
     )
-    data = MagicMock()
-    data.task = task
-    return data
+    return TaskData(task=task)
 
 
 # ── can_run ───────────────────────────────────────────────────────────────────
@@ -83,7 +83,7 @@ async def test_run_configurations_loops_until_end_time() -> None:
     merit = make_transit_merit(duration=3600, ingress=0.2)
     script._transit_merit = merit
 
-    fixed_end_time = merit.end_time()
+    fixed_end_time = merit.end_time(TARGET)
     run_count = 0
 
     async def mock_run_configuration(repeat, target, track):
@@ -104,7 +104,7 @@ async def test_run_configurations_loops_until_end_time() -> None:
 
     with patch.object(TransitMerit, "end_time", return_value=fixed_end_time):
         with patch("pyobs.robotic.scripts.imaging.transitimaging.Time.now", side_effect=controlled_now):
-            await script._run_configurations(None, asyncio.Future())
+            await script._run_configurations(TARGET, asyncio.Future())
 
     assert run_count == 1
 
@@ -128,7 +128,7 @@ async def test_run_configurations_stops_immediately_if_past_end_time() -> None:
     script._run_configuration = mock_run_configuration
 
     with patch.object(TransitMerit, "end_time", return_value=past_end_time):
-        await script._run_configurations(None, asyncio.Future())
+        await script._run_configurations(TARGET, asyncio.Future())
 
     assert run_count == 0
 
@@ -138,7 +138,7 @@ async def test_run_configurations_raises_without_merit() -> None:
     script = make_script()
     script._transit_merit = None
     with pytest.raises(ValueError, match="TransitMerit"):
-        await script._run_configurations(None, asyncio.Future())
+        await script._run_configurations(TARGET, asyncio.Future())
 
 
 @pytest.mark.asyncio
@@ -163,7 +163,7 @@ async def test_run_configurations_uses_modulo_repeats() -> None:
     script._run_configuration = mock_run_configuration
 
     # compute end_time before patching to avoid recursion
-    fixed_end_time = merit.end_time()
+    fixed_end_time = merit.end_time(TARGET)
     past_end = fixed_end_time + TimeDelta(1 * u.second)
     call_count = 0
 
@@ -176,10 +176,18 @@ async def test_run_configurations_uses_modulo_repeats() -> None:
 
     with patch("pyobs.robotic.scripts.imaging.transitimaging.Time.now", side_effect=advancing_now):
         with patch.object(TransitMerit, "end_time", return_value=fixed_end_time):
-            await script._run_configurations(None, asyncio.Future())
+            await script._run_configurations(TARGET, asyncio.Future())
 
     # repeats should cycle through 0, 1, 0 (modulo 2)
     assert seen_repeats == [0, 1, 0]
+
+
+@pytest.mark.asyncio
+async def test_run_configurations_raises_without_target() -> None:
+    script = make_script()
+    script._transit_merit = make_transit_merit()
+    with pytest.raises(ValueError, match="target"):
+        await script._run_configurations(None, asyncio.Future())
 
 
 # ── estimate_duration ─────────────────────────────────────────────────────────
@@ -191,8 +199,7 @@ def test_estimate_duration_no_data_returns_full_window() -> None:
     merit = TransitMerit(jd0=2450000.0, period=1.0, duration=3600, ingress=0.5)
     # full window = 3600 * (1 + 2*0.5) = 7200
     task = Task(id=1, name="t", duration=7200, merits=[merit])
-    data = MagicMock()
-    data.task = task
+    data = TaskData(task=task)
     result = script.estimate_duration(data=data, time=None)
     assert result == pytest.approx(7200.0)
 
@@ -213,8 +220,7 @@ def test_estimate_duration_with_time_never_returns_zero_outside_window() -> None
     merit = TransitMerit(jd0=jd0, period=period, duration=3600, ingress=0.5, over=0.1)
 
     task = Task(id=1, name="t", duration=3600, merits=[merit])
-    data = MagicMock()
-    data.task = task
+    data = TaskData(task=task)
 
     result = script.estimate_duration(data=data, time=now)
     assert result > 0.0, f"estimate_duration returned {result}s -- scheduler would create a zero-length observation"
@@ -232,8 +238,7 @@ def test_estimate_duration_with_time_decreases_through_window() -> None:
     merit = TransitMerit(jd0=jd0, period=period, duration=1800, ingress=0.5, over=0.1)
 
     task = Task(id=1, name="t", duration=3600, merits=[merit])
-    data = MagicMock()
-    data.task = task
+    data = TaskData(task=task)
 
     durations = []
     for i in range(20):
@@ -241,3 +246,39 @@ def test_estimate_duration_with_time_decreases_through_window() -> None:
         durations.append(script.estimate_duration(data=data, time=t))
 
     assert all(d > 0.0 for d in durations), f"Got zero duration: {durations}"
+
+
+@pytest.mark.parametrize("date,sign", [("2027-02-12T06:00:00", 1), ("2027-08-20T06:00:00", -1)])
+def test_estimate_duration_matches_end_time(date: str, sign: int) -> None:
+    """Start + estimated duration is the time at which the script stops, also after mid-transit, for light travel
+    times of both signs."""
+    script = make_script()
+    target = SiderealTarget(name="EB", ra=144.9498, dec=0.0)
+    merit = TransitMerit(jd0=2455587.80884, period=0.330989462, duration=900, ingress=0.5, over=0.1)
+    data = TaskData(task=Task(id=1, name="t", target=target, merits=[merit]))
+
+    # correction shifts mid-transit to earlier times for positive light travel times, and vice versa
+    mid = merit.transit_time(target, Time(date))
+    uncorrected = merit.transit_time(None, Time(date))
+    assert (uncorrected - mid).sec * sign > 400.0
+
+    for offset in [-900.0, -540.0, -30.0, 30.0, 600.0, 890.0]:
+        time = mid + TimeDelta(offset * u.second)
+        duration = script.estimate_duration(data=data, time=time)
+        assert duration == pytest.approx(900.0 - offset, abs=0.2)
+        assert (time + TimeDelta(duration * u.second) - merit.end_time(target, time)).sec == pytest.approx(0, abs=1e-3)
+
+    # window over, so use next transit
+    duration = script.estimate_duration(data=data, time=mid + TimeDelta(910 * u.second))
+    assert duration == pytest.approx(merit.period * 86400.0 - 10.0, abs=1.0)
+
+
+def test_estimate_duration_uses_target_of_observation() -> None:
+    """The target of the observation wins over the one of the task."""
+    script = make_script()
+    target = SiderealTarget(name="EB", ra=144.9498, dec=0.0)
+    merit = TransitMerit(jd0=2455587.80884, period=0.330989462, duration=900, ingress=0.5, over=0.1)
+    data = TaskData(task=Task(id=1, name="t", target=TARGET, merits=[merit]), target=target)
+
+    time = merit.transit_time(target, Time("2027-02-12T06:00:00"))
+    assert script.estimate_duration(data=data, time=time) == pytest.approx(900.0, abs=0.2)

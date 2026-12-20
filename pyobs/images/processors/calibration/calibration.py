@@ -6,6 +6,7 @@ from typing import Any, cast
 import astropy.units as u
 
 from pyobs.images import Image
+from pyobs.images.meta import CalibrationFailed
 from pyobs.images.processor import ImageProcessor
 from pyobs.images.processors.calibration._calibration_cache import _CalibrationCache
 from pyobs.images.processors.calibration._ccddata_calibrator import _CCDDataCalibrator
@@ -217,13 +218,15 @@ class Calibration(ImageProcessor):
             image: Image to calibrate.
 
         Returns:
-            Calibrated image.
+            Calibrated image. If there are no calibration frames for it, the image itself, with
+            :class:`~pyobs.images.meta.CalibrationFailed` set in its meta information.
         """
 
         try:
             bias, dark, flat, dark_scale = await self._get_calibrations_masters(image)
         except ValueError as e:
             log.warning("Could not find calibration frames: %s", e)
+            image.set_meta(CalibrationFailed(str(e)))
             return image
 
         calibrator = _CCDDataCalibrator(image, bias, dark, flat, dark_scale=dark_scale)

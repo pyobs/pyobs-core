@@ -63,7 +63,10 @@ class TransitImagingScript(ImagingScript):
         if self._transit_merit is None:
             raise ValueError("No TransitMerit found on task.")
 
-        end_time: Time = self._transit_merit.end_time()
+        if target is None:
+            raise ValueError("No target found on task.")
+
+        end_time: Time = self._transit_merit.end_time(target)
         log.info("Transit imaging will run until %s.", end_time.isot)
 
         repeat = 0
@@ -79,7 +82,7 @@ class TransitImagingScript(ImagingScript):
 
         Raises:
             InterruptedError: If interrupted.
-            ValueError: If no TransitMerit found.
+            ValueError: If no TransitMerit or target found.
         """
         merit = self._get_transit_merit(data)
         if merit is None:
@@ -93,8 +96,8 @@ class TransitImagingScript(ImagingScript):
 
         Args:
             data: Task data containing the TransitMerit.
-            time: If given, return remaining time until end of the *next* transit
-                  window that starts at or after ``time``.
+            time: If given, return remaining time until the end of the current transit
+                  window or, if that is already over, of the next one.
                   If None, return the full observable window (ingress + duration + ingress).
 
         Returns:
@@ -107,19 +110,9 @@ class TransitImagingScript(ImagingScript):
         if time is None:
             # full observable window: ingress + duration + ingress
             return merit.duration * (1.0 + 2.0 * merit.ingress)
-        else:
-            import math
 
-            # Find the next transit whose end_time is strictly after ``time``.
-            # TransitMerit.periods_since_jd0() uses round(), which can return
-            # a transit already in the past.  Use ceil() so we always get the
-            # next future window.
-            days = float(time.jd - merit.jd0)
-            p = days / merit.period
-            n = math.ceil(p)
-            end_offset_days = (merit.duration / 2.0 + merit.ingress * merit.duration) / 86400.0
-            end_jd = merit.jd0 + n * merit.period + end_offset_days
-            return float(max(0.0, (end_jd - time.jd) * 86400.0))
+        target = data.resolved_target if data is not None else None
+        return float((merit.next_end_time(target, time) - time).sec)
 
 
 __all__ = ["TransitImagingScript"]

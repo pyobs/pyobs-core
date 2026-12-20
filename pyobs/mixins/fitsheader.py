@@ -465,10 +465,11 @@ class ImageFitsHeaderMixin(FitsHeaderMixin):
 
             # PC matrix: rotation only, shift comes from CDELT1/2
             if self._fitsheadermixin_rotation is not None:
-                # position angle is set rotation + DEROTOFF if defined
+                # position angle is rotation - DEROTOFF if defined: a positive derotator offset turns the field
+                # counterclockwise on the sky image (north moves from up towards left), which lowers the position angle
                 posang = self._fitsheadermixin_rotation
                 if "DEROTOFF" in hdr:
-                    posang += hdr["DEROTOFF"]
+                    posang -= hdr["DEROTOFF"]
                 # write position angle
                 hdr["POSANG"] = (posang, "Position angle [deg e of n]")
                 theta_rad = math.radians(posang)

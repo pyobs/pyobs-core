@@ -233,7 +233,8 @@ than accessing the archive directly. This ensures the lookahead cache is used du
    * - :class:`~pyobs.robotic.scheduler.merits.TransitMerit`
      - A transit is imminent (based on period and JD of first transit).
    * - :class:`~pyobs.robotic.scheduler.merits.IntervalMerit`
-     - Enough time has passed since the last observation of this task.
+     - ``interval`` has passed since the last pause of this task was triggered, which happens after every ``count``
+       (default: 1) completed observations that started within ``window`` (default: same as ``interval``).
    * - :class:`~pyobs.robotic.scheduler.merits.PerNightMerit`
      - The task has not yet reached its maximum observations-per-night count.
    * - :class:`~pyobs.robotic.scheduler.merits.FollowMerit`
@@ -465,7 +466,7 @@ the real :class:`~pyobs.robotic.storage.observationarchive.ObservationArchive` w
 - **Lookahead simulation** — as the scheduler plans ahead and tentatively assigns tasks to future
   slots, it calls ``evolve()`` to record those assignments. Subsequent merit evaluations for the
   same task then see those simulated observations, so ``IntervalMerit`` and ``PerNightMerit``
-  correctly prevent the same task from being scheduled twice in one run.
+  correctly prevent the same task from being scheduled too often in one run.
 
 .. autoclass:: pyobs.robotic.scheduler.dataprovider.DataProvider
    :members:

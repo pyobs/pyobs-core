@@ -23,7 +23,7 @@ class TransitMerit(Merit):
     # period in days
     period: float = Field(default=1.0, ge=0.01, le=9999, json_schema_extra={"decimals": 9})
     # transit duration in seconds
-    duration: int = Field(default=1, ge=1, le=99999)
+    duration: float = Field(default=1.0, ge=1, le=99999)
     # start observation this ingress*duration before 1st contact
     ingress: float = Field(default=0.2, ge=0, le=5)
     # start observation not later than over*duration before 1st contact

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Self
 
+import astropy.units as u
 from astropy.coordinates import EarthLocation, SkyCoord
+from astropy.time import TimeDelta
 from pydantic import Field, PrivateAttr, model_validator
 
 from pyobs.utils.time import Time
@@ -13,12 +15,23 @@ if TYPE_CHECKING:
     from pyobs.robotic import Task
 
     from ..dataprovider import DataProvider
+    from ..targets import Target
+
+# max. difference between UTC and BJD(TDB): light travel time (up to ~500s) plus TDB-UTC (~69s)
+MAX_BJD_OFFSET = 600.0 / 86400.0
+
+# the Earth's radius changes the light travel time by ~20ms only, so the geocentre is good enough
+GEOCENTRE = EarthLocation.from_geocentric(0.0, 0.0, 0.0, unit=u.m)
 
 
 class TransitMerit(Merit):
-    """Merit function for observing transits."""
+    """Merit function for observing transits.
 
-    # jd0 of first transit
+    The ephemeris (``jd0``, ``period``) is in BJD(TDB), while all times passed to and returned from the methods are
+    times at the observatory.
+    """
+
+    # BJD(TDB) of first transit (mid-transit)
     jd0: float = Field(default=2450000, ge=2400000, le=2499999, json_schema_extra={"decimals": 9})
     # period in days
     period: float = Field(default=1.0, ge=0.01, le=9999, json_schema_extra={"decimals": 9})
@@ -51,11 +64,12 @@ class TransitMerit(Merit):
         if task.target is None:
             return 0.0
 
-        # fast-path: find nearest mid-transit to the given time and check distance
+        # fast-path: find nearest mid-transit to the given time and check distance, allowing for the
+        # difference between the (uncorrected) time and BJD(TDB)
         n = round((time.jd - self.jd0) / self.period)
         mid_jd = self.jd0 + n * self.period
         window_half = max((self._duration / 2.0 + self._ingress) * self.period, self._min_window)  # days
-        if abs(time.jd - mid_jd) > window_half:
+        if abs(time.jd - mid_jd) > window_half + MAX_BJD_OFFSET:
             return 0.0
 
         # current phase (expensive barycentric correction only when near transit)
@@ -64,23 +78,63 @@ class TransitMerit(Merit):
         # check
         return float(1.0 - self._duration / 2.0 - self._ingress <= phi <= 1.0 - self._duration / 2.0 - self._over)
 
-    def transit_time(self) -> Time:
-        """Returns the time of the next mid-transit."""
-        n = self.periods_since_jd0()
-        return Time(self.jd0 + n * self.period, format="jd", scale="tdb")
+    def transit_time(self, target: Target | None, time: Time | None = None) -> Time:
+        """Returns the time of the mid-transit nearest to the given time.
 
-    def end_time(self) -> Time:
-        """Returns the time until which observations should run: mid-transit + duration/2 + ingress buffer."""
-        mid = self.transit_time()
-        end_offset = (self.duration / 2.0 + self.ingress * self.duration) / 86400.0
-        return Time(mid.jd + end_offset, format="jd", scale="tdb")
+        Args:
+            target: Target for the light travel time correction. If None, only the time scale is converted.
+            time: Time to find transit for, defaults to now.
 
-    def days_since_jd0(self) -> float:
-        return float(Time.now().jd - self.jd0)
+        Returns:
+            Mid-transit as observed at the observatory, in UTC.
+        """
+        return self._transit_time(self.periods_since_jd0(target, time), target)
 
-    def periods_since_jd0(self) -> int:
-        p = self.days_since_jd0() / self.period
-        return round(p)
+    def end_time(self, target: Target | None, time: Time | None = None) -> Time:
+        """Returns the time until which observations should run: mid-transit + duration/2 + ingress buffer.
+
+        Uses the transit nearest to the given time, so the returned time can be in the past.
+
+        Args:
+            target: Target for the light travel time correction. If None, only the time scale is converted.
+            time: Time to find transit for, defaults to now.
+
+        Returns:
+            End of observations at the observatory, in UTC.
+        """
+        return self._end_time(self.periods_since_jd0(target, time), target)
+
+    def next_end_time(self, target: Target | None, time: Time) -> Time:
+        """Same as end_time(), but uses the following transit, if the window of the nearest one is already over."""
+        n = self.periods_since_jd0(target, time)
+        end = self._end_time(n, target)
+        return end if end > time else self._end_time(n + 1, target)
+
+    def periods_since_jd0(self, target: Target | None = None, time: Time | None = None) -> int:
+        """Returns the number of the transit nearest to the given time (default: now)."""
+        if time is None:
+            time = Time.now()
+        if target is None:
+            bjd = float(time.tdb.jd)
+        else:
+            bjd = self.jd_to_hjd(target.coordinates(time), GEOCENTRE, time)
+        return round((bjd - self.jd0) / self.period)
+
+    def _transit_time(self, n: int, target: Target | None) -> Time:
+        """Returns the time at the observatory, in UTC, of the n-th mid-transit."""
+        bjd = Time(self.jd0 + n * self.period, format="jd", scale="tdb")
+        if target is None:
+            return bjd.utc
+
+        # the light travel time changes by <0.1s within the <10min between BJD and observatory time, so no need
+        # to iterate
+        ltt = bjd.light_travel_time(target.coordinates(bjd), kind="barycentric", location=GEOCENTRE)
+        return (bjd - ltt).utc
+
+    def _end_time(self, n: int, target: Target | None) -> Time:
+        """Returns the end of observations at the observatory, in UTC, for the n-th transit."""
+        offset = self.duration / 2.0 + self.ingress * self.duration
+        return self._transit_time(n, target) + TimeDelta(offset * u.second)
 
     def phase_for_jd(self, target: SkyCoord, location: EarthLocation, time: Time) -> float:
         hjd = self.jd_to_hjd(target, location, time)

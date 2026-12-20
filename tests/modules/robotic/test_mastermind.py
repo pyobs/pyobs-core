@@ -334,6 +334,7 @@ def _prepare(mm: Mastermind, observations: list[Observation]) -> None:
     mm._comm.set_state = AsyncMock()
     mm._comm.send_event = AsyncMock()
     mm._observation_archive.update_observation = AsyncMock()
+    mm._observation_archive.get_current_observation = AsyncMock(return_value=None)
     mm._task_runner.can_run = AsyncMock(return_value=True)
     mm._task_runner.run_task = AsyncMock()
 
@@ -502,3 +503,137 @@ async def test_next_obsnum_keeps_real_night_across_midnight(tmp_path: Path, mock
             assert await mm._next_obsnum() == expected
             night, counter = expected.split("-")
             assert await vfs.read_yaml(mm._obsnum_cache) == {"night": night, "obsnum": int(counter)}
+
+
+# ── abort on shutdown and at startup ─────────────────────────────────────────
+
+
+def _running(mm: Mastermind, mocker) -> Observation:
+    """A Mastermind in the middle of a task, with the archive and Module.close mocked."""
+    obs = make_observation(LateStartTask(id=1, name="flats", duration=60.0), start=Time.now())
+    obs.state = ObservationState.IN_PROGRESS
+    obs.end = Time.now() + 60.0 * u.second
+    _prepare(mm, [obs])
+    mm._task = obs.task
+    mm._observation = obs
+    mm._obsnum = "20261220-001"
+    mocker.patch("pyobs.modules.robotic.mastermind.Module.close", new=AsyncMock())
+    return obs
+
+
+@pytest.mark.asyncio
+async def test_close_aborts_running_observation_before_closing(mocker) -> None:
+    mm = make_mastermind()
+    obs = _running(mm, mocker)
+    order = MagicMock()
+    order.attach_mock(mm._observation_archive.update_observation, "update")
+    order.attach_mock(mm._comm.send_event, "event")
+    order.attach_mock(mocker.patch("pyobs.modules.robotic.mastermind.Module.close", new=AsyncMock()), "close")
+
+    await mm.close()
+
+    assert [c[0] for c in order.mock_calls] == ["update", "event", "close"]
+    assert obs.state == ObservationState.ABORTED
+    assert obs.end <= Time.now()
+    assert len(_sent(mm, TaskFailedEvent)) == 1
+    assert mm._observation is None
+
+
+@pytest.mark.asyncio
+async def test_close_without_running_observation_does_nothing(mocker) -> None:
+    mm = make_mastermind()
+    _prepare(mm, [])
+    module_close = mocker.patch("pyobs.modules.robotic.mastermind.Module.close", new=AsyncMock())
+
+    await mm.close()
+
+    mm._observation_archive.update_observation.assert_not_awaited()
+    mm._comm.send_event.assert_not_awaited()
+    module_close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_close_survives_failing_archive(mocker) -> None:
+    mm = make_mastermind()
+    _running(mm, mocker)
+    mm._observation_archive.update_observation = AsyncMock(side_effect=RuntimeError("portal down"))
+
+    await mm.close()
+
+    assert len(_sent(mm, TaskFailedEvent)) == 1
+
+
+@pytest.mark.asyncio
+async def test_close_survives_hanging_archive(mocker) -> None:
+    mm = make_mastermind()
+    _running(mm, mocker)
+    mocker.patch("pyobs.modules.robotic.mastermind._ABORT_TIMEOUT", 0.01)
+
+    async def hang(observation: Observation) -> None:
+        await asyncio.sleep(60)
+
+    mm._observation_archive.update_observation = hang
+
+    await asyncio.wait_for(mm.close(), 5)
+
+    assert len(_sent(mm, TaskFailedEvent)) == 1
+
+
+@pytest.mark.asyncio
+async def test_close_survives_failing_event(mocker) -> None:
+    mm = make_mastermind()
+    obs = _running(mm, mocker)
+    mm._comm.send_event = AsyncMock(side_effect=RuntimeError("comm gone"))
+
+    await mm.close()
+
+    mm._observation_archive.update_observation.assert_awaited_once_with(obs)
+    assert obs.state == ObservationState.ABORTED
+
+
+@pytest.mark.asyncio
+async def test_stale_in_progress_observation_is_aborted_at_startup(mocker) -> None:
+    mm = make_mastermind()
+    _prepare(mm, [])
+    stale = make_observation(LateStartTask(id=1, name="flats", duration=60.0), start=Time.now() - 600 * u.second)
+    stale.state = ObservationState.IN_PROGRESS
+    stale.end = Time.now() + 3600 * u.second
+    mm._observation_archive.get_current_observation = AsyncMock(return_value=stale)
+    mm._observation_archive.get_next_observation = AsyncMock(return_value=None)
+
+    await _run_briefly(mm, mocker, iterations=2)
+
+    mm._observation_archive.update_observation.assert_awaited_once_with(stale)
+    assert stale.state == ObservationState.ABORTED
+    assert stale.end <= Time.now()
+    # same observation returned again (portal cache not refreshed yet): no loop, no second update
+    assert mm._observation_archive.get_current_observation.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", [ObservationState.PENDING, None])
+async def test_startup_leaves_other_observations_alone(mocker, state) -> None:
+    mm = make_mastermind()
+    _prepare(mm, [])
+    obs = None
+    if state is not None:
+        obs = make_observation(LateStartTask(id=1, name="flats", duration=60.0), start=Time.now())
+        obs.state = state
+    mm._observation_archive.get_current_observation = AsyncMock(return_value=obs)
+    mm._observation_archive.get_next_observation = AsyncMock(return_value=None)
+
+    await _run_briefly(mm, mocker, iterations=2)
+
+    mm._observation_archive.update_observation.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_failing_startup_sweep_does_not_stop_run_loop(mocker) -> None:
+    mm = make_mastermind()
+    _prepare(mm, [])
+    mm._observation_archive.get_current_observation = AsyncMock(side_effect=RuntimeError("portal down"))
+    mm._observation_archive.get_next_observation = AsyncMock(return_value=None)
+
+    await _run_briefly(mm, mocker, iterations=3)
+
+    assert mm._observation_archive.get_next_observation.await_count >= 1

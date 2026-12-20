@@ -657,7 +657,8 @@ def test_posang_includes_derotoff() -> None:
 
     m._fitsheadermixin_add_fits_headers(image)
 
-    assert image.header["POSANG"] == pytest.approx(15.0)
+    # a positive derotator offset lowers the position angle (measured on MONET/N, 2026-12-20)
+    assert image.header["POSANG"] == pytest.approx(5.0)
 
 
 def test_warns_without_rotation(caplog) -> None:

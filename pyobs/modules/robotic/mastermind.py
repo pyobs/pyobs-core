@@ -31,6 +31,12 @@ from pyobs.utils.versions import version_fits_headers
 
 log = logging.getLogger(__name__)
 
+# seconds the portal write on shutdown may take, so that an unreachable portal cannot hang the shutdown
+_ABORT_TIMEOUT = 5.0
+
+# most stale observations aborted at startup, a guard against an archive that keeps returning new ones
+_MAX_STALE_SWEEP = 10
+
 
 class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
     """Mastermind for a full robotic mode."""
@@ -129,6 +135,54 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
         await self.comm.set_state(IRunning, RunningState(running=self._running))
         await self._publish_robotic_state()
 
+    async def close(self) -> None:
+        """Close module. A running observation is marked as aborted first: Module.close() closes the archive, and
+        the run loop is only cancelled after that, so it could no longer write anything."""
+        await self._abort_current_observation()
+        await Module.close(self)
+
+    async def _abort_current_observation(self) -> None:
+        """Mark the running observation as aborted in the archive and tell the scheduler. Never raises and is
+        limited to _ABORT_TIMEOUT seconds, so that an unreachable portal cannot hang the shutdown."""
+        observation = self._observation
+        task = self._task
+        if observation is None or task is None or observation.state != ObservationState.IN_PROGRESS:
+            return
+
+        log.warning("Module is closing, aborting task %s...", task.name)
+        observation.end = Time.now()
+        observation.state = ObservationState.ABORTED
+        try:
+            async with asyncio.timeout(_ABORT_TIMEOUT):
+                await self._observation_archive.update_observation(observation)
+        except Exception:
+            log.exception("Could not mark task %s as aborted.", task.name)
+        try:
+            async with asyncio.timeout(_ABORT_TIMEOUT):
+                await self.comm.send_event(TaskFailedEvent(name=task.name, id=task.id, obsnum=self._obsnum))
+                await self._clear_current_task()
+        except Exception:
+            log.exception("Could not announce the abort of task %s.", task.name)
+
+    async def _abort_stale_observations(self) -> None:
+        """Mark observations that are still in progress as aborted. Only one task runs at a time and none has been
+        started yet, so they are left over from a crashed or killed process. Never raises."""
+        seen: set[Any] = set()
+        try:
+            for _ in range(_MAX_STALE_SWEEP):
+                observation = await self._observation_archive.get_current_observation(self._task_archive)
+                if observation is None or observation.state != ObservationState.IN_PROGRESS or observation.id in seen:
+                    return
+                seen.add(observation.id)
+                log.warning("Found observation %s still in progress at startup, marking it as aborted.", observation.id)
+                now = Time.now()
+                if observation.end > now:
+                    observation.end = now
+                observation.state = ObservationState.ABORTED
+                await self._observation_archive.update_observation(observation)
+        except Exception:
+            log.exception("Could not abort stale observations.")
+
     async def start(self, **kwargs: Any) -> None:
         """Starts a service."""
         log.info("Starting robotic system...")
@@ -200,6 +254,9 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
     async def _run_thread(self) -> None:
         # wait a little
         await asyncio.sleep(5)
+
+        # observations left in progress by a crashed or killed process
+        await self._abort_stale_observations()
 
         # last observation skipped for starting too late; gates the warning + reschedule request
         # below so they fire once per distinct stale window, not once per 10s poll

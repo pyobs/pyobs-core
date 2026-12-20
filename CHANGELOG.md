@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries were converted from the former CHANGELOG.rst.
 
+## [Unreleased]
+
+### Fixed
+
+- `Mastermind` marks the running observation as aborted (with its end time) and sends a `TaskFailedEvent` when the
+  module is stopped. Before, it stayed `in_progress` in the portal. Observations still `in_progress` after a crash or
+  kill are marked as aborted when `Mastermind` starts.
+
 ## [2.45.1] - 2026-12-20
 
 ### Fixed

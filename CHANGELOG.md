@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries were converted from the former CHANGELOG.rst.
 
+## [Unreleased]
+
+### Fixed
+
+- The scheduler plans after the end of the currently running observation instead of on top of it, and ignores a stale
+  `in_progress` observation (end in the past, e.g. left behind by a killed Mastermind) instead of planning into the
+  past. The planning range is now counted from the corrected start.
+- The portal, memory and filesystem observation archives return the `in_progress` observation with the latest end as
+  the current one, so a stale leftover no longer hides the one that is really running.
+
 ## [2.45.1] - 2026-12-20
 
 ### Fixed

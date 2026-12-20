@@ -314,12 +314,15 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
                     start = self._schedule_start
                     if start - Time.now() < self._safety_time:
                         start = Time.now() + TimeDelta(self._safety_time)
-                    end = start + TimeDelta(self._schedule_range)
 
-                    # do we have an observation running?
+                    # do we have an observation running? Mastermind overwrites its end with the ETA, so plan
+                    # after it. An end in the past means a stale or overrun observation: ignore it, never
+                    # plan before now + safety_time.
                     running_obs = await self._schedule.get_current_observation(self._task_archive)
-                    if running_obs is not None and running_obs.end < start:
+                    if running_obs is not None and running_obs.end > start:
+                        log.info("Observation is running until %s, scheduling after it.", running_obs.end.isot)
                         start = Time(running_obs.end)
+                    end = start + TimeDelta(self._schedule_range)
 
                     # clear future schedule
                     await self._schedule.clear_schedule(start)

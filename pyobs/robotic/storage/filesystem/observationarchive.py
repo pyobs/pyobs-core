@@ -177,11 +177,16 @@ class FileSystemObservationArchive(ObservationArchive, metaclass=abc.ABCMeta):
             observations = await self._load_observations(time or Time.now())
 
         # find running one
-        for obs in observations:
-            if obs.state == ObservationState.IN_PROGRESS:
-                if task_archive is not None:
-                    await obs.fetch_task(task_archive)
-                return obs
+        # latest end wins, so a stale IN_PROGRESS leftover never hides the one really running
+        running = sorted(
+            (obs for obs in observations if obs.state == ObservationState.IN_PROGRESS),
+            key=lambda o: o.end,
+            reverse=True,
+        )
+        for obs in running:
+            if task_archive is not None:
+                await obs.fetch_task(task_archive)
+            return obs
         else:
             return None
 

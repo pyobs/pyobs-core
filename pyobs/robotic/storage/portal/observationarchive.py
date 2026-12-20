@@ -240,14 +240,17 @@ class PortalObservationArchive(ObservationArchive):
         Returns:
             Currently running observation.
         """
-        for obs in self._observations:
-            if obs.state == "in_progress":
-                if task_archive is not None:
-                    await obs.fetch_task(task_archive)
-                    if obs.task is None:
-                        log.error("Could not resolve task for observation %s, skipping.", obs.id)
-                        continue
-                return obs
+        # latest end wins, so a stale in_progress leftover never hides the one really running
+        running = sorted(
+            (obs for obs in self._observations if obs.state == "in_progress"), key=lambda o: o.end, reverse=True
+        )
+        for obs in running:
+            if task_archive is not None:
+                await obs.fetch_task(task_archive)
+                if obs.task is None:
+                    log.error("Could not resolve task for observation %s, skipping.", obs.id)
+                    continue
+            return obs
         else:
             return None
 

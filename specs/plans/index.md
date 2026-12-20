@@ -438,5 +438,5 @@ Implementation plans, checklist-style. Newest at the bottom.
   capabilities of `IFlatField`), pyobs-core#1201. **proposed** (Repos: pyobs-core, pyobs-monet, pyobs-portal)
 - [2026-12-20-scheduler-start-after-running-observation.md](2026-12-20-scheduler-start-after-running-observation.md):
   scheduler start must be after the running observation's end and never in the past (inverted comparison in
-  `_schedule_worker`, latest-ending in_progress in portal/memory/filesystem backends). **proposed**
+  `_schedule_worker`, latest-ending in_progress in portal/memory/filesystem backends). **implemented**
   (Repos: pyobs-core)

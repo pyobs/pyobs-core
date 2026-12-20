@@ -37,7 +37,7 @@ the uncertainty.
   with `to_ccddata()`, and ccdproc propagates a master's uncertainty into the science uncertainty (quadrature). The
   scatter is `np.ma.std` of the stack (not the error of the mean, so it overstates by ~sqrt(N)). With the flag on, the
   science `UNCERT` values change relative to today (masters without UNCERT). It restores the pre-#1211 behaviour.
-  Open question 2.
+  See the still-open point at the end.
 - **Masters are cached in memory and reused for calibration in the same run** **[v]**
   (`ReductionBase._master_frames`, `reduction.py:179,196,274`). The strip step must not modify the cached object.
 - **Photometry reads the uncertainty** **[v]** (`_sep_aperture_photometry.py` passes `err=image.safe_uncertainty`), so

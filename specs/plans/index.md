@@ -440,3 +440,6 @@ Implementation plans, checklist-style. Newest at the bottom.
   scheduler start must be after the running observation's end and never in the past (inverted comparison in
   `_schedule_worker`, latest-ending in_progress in portal/memory/filesystem backends). **proposed**
   (Repos: pyobs-core)
+- [2026-12-20-mastermind-abort-state.md](2026-12-20-mastermind-abort-state.md): Mastermind writes ABORTED for the
+  running observation on shutdown (from `close()`, before the archive closes) and aborts stale `in_progress`
+  observations at startup. **proposed** (Repos: pyobs-core)

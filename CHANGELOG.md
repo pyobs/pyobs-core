@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries were converted from the former CHANGELOG.rst.
 
+## [2.47.0] - 2026-12-20
+
+### Added
+
+- `IntervalMerit` has two new parameters, `count` (default 1) and `window` (default: same as `interval`). The task is
+  paused for `interval` only after `count` completed observations that started within `window`. With the defaults, a
+  task still pauses after every observation. Update the scheduler, mastermind and portal before using them in a task,
+  older versions reject the unknown parameters.
+
 ## [2.46.2] - 2026-12-20
 
 ### Fixed

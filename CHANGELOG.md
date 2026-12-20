@@ -16,7 +16,6 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
   past. The planning range is now counted from the corrected start.
 - The portal, memory and filesystem observation archives return the `in_progress` observation with the latest end as
   the current one, so a stale leftover no longer hides the one that is really running.
-
 - `Mastermind` marks the running observation as aborted (with its end time) and sends a `TaskFailedEvent` when the
   module is stopped. Before, it stayed `in_progress` in the portal. Observations still `in_progress` after a crash or
   kill are marked as aborted when `Mastermind` starts.

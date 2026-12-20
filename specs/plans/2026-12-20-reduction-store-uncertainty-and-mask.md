@@ -1,6 +1,6 @@
 # Plan: Reduction flags `store_uncertainty` and `store_mask`
 
-Status: proposed (2026-12-20). Issue: none yet.
+Status: implemented (2026-12-20, pyobs-core#1221). Issue: none yet.
 
 Repos: pyobs-core (pyobs-pipeline: follow-up note only).
 

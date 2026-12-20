@@ -15,9 +15,15 @@ from pyobs.utils.time import Time
 
 
 def make_merit(
-    jd0: float = 2460000.0, period: float = 3.0, duration: int = 7200, ingress: float = 0.2, over: float = 0.0
+    jd0: float = 2460000.0, period: float = 3.0, duration: float = 7200, ingress: float = 0.2, over: float = 0.0
 ) -> TransitMerit:
     return TransitMerit(jd0=jd0, period=period, duration=duration, ingress=ingress, over=over)
+
+
+def test_fractional_duration() -> None:
+    merit = make_merit(duration=271.8)
+    assert merit.duration == 271.8
+    assert merit._duration == pytest.approx(271.8 / 86400.0 / 3.0)
 
 
 # ── transit_time ──────────────────────────────────────────────────────────────

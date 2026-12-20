@@ -364,3 +364,13 @@ def test_task_remove_task_noop_if_not_found(task_archive) -> None:
 def test_get_instrument_capabilities_defaults_to_none(task_archive) -> None:
     # only PortalTaskArchive overrides this -- every other backend inherits the None default.
     assert task_archive.get_instrument_capabilities() is None
+
+
+@pytest.mark.asyncio
+async def test_obs_get_current_prefers_latest_end_among_in_progress(obs_archive) -> None:
+    stale = make_obs(make_task(1), start=T0, end=T1, state=ObservationState.IN_PROGRESS)
+    current = make_obs(make_task(2), start=T0, end=T1 + TimeDelta(600 * u.second), state=ObservationState.IN_PROGRESS)
+    await obs_archive.add_observations(ObservationList([current, stale]))
+    result = await obs_archive.get_current_observation()
+    assert result is not None
+    assert result.end == current.end

@@ -601,21 +601,22 @@ async def test_schedule_worker_forwards_instrument_capabilities(mocker) -> None:
     assert received_kwargs.get("instrument_capabilities") is capabilities
 
 
-@pytest.mark.asyncio
-async def test_schedule_worker_uses_running_observation_end_as_start(mocker) -> None:
-    scheduler = make_scheduler()
+async def _run_worker_once(mocker, scheduler: Scheduler, running_obs: Observation | None) -> dict[str, Time]:
+    """Run one worker pass, return the clear_schedule start and the start/end given to the task scheduler."""
     scheduler._need_update = True
     scheduler._initial_update_done = True
-    scheduler._safety_time = 0 * u.second
-    scheduler._schedule_start = Time.now() + 3600 * u.second  # far in the future
-
-    task = DummyTask(id=1, name="t1", duration=100)
-    running_end = Time.now() + 60 * u.second  # ends before the scheduled start
-    running_obs = make_obs(task, str(Time.now().isot), str(running_end.isot))
     scheduler._schedule.get_current_observation = AsyncMock(return_value=running_obs)
     scheduler._schedule.clear_schedule = AsyncMock()
     scheduler._schedule.add_observations = AsyncMock()
-    scheduler._scheduler.schedule = make_async_gen([])
+
+    seen: dict[str, Time] = {}
+
+    async def fake_schedule(tasks, projects, start, end, **kwargs):
+        seen["start"], seen["end"] = start, end
+        return
+        yield  # pragma: no cover
+
+    scheduler._scheduler.schedule = fake_schedule
 
     call_count = 0
 
@@ -630,8 +631,67 @@ async def test_schedule_worker_uses_running_observation_end_as_start(mocker) -> 
     with pytest.raises(asyncio.CancelledError):
         await scheduler._schedule_worker()
 
-    used_start = scheduler._schedule.clear_schedule.await_args.args[0]
-    assert abs((used_start - running_end).sec) < 1.0
+    seen["cleared"] = scheduler._schedule.clear_schedule.await_args.args[0]
+    return seen
+
+
+def _running_obs(start_offset: float, end_offset: float) -> Observation:
+    task = DummyTask(id=1, name="t1", duration=100)
+    now = Time.now()
+    obs = make_obs(task, str((now + start_offset * u.second).isot), str((now + end_offset * u.second).isot))
+    obs.state = ObservationState.IN_PROGRESS
+    return obs
+
+
+@pytest.mark.asyncio
+async def test_schedule_worker_starts_after_running_observation(mocker) -> None:
+    # MONET/N 2026-12-20: running obs ends well after now + safety_time, new obs must not overlap it
+    scheduler = make_scheduler()
+    scheduler._safety_time = 20 * u.second
+    running = _running_obs(-600, 1700)
+
+    seen = await _run_worker_once(mocker, scheduler, running)
+
+    assert abs((seen["start"] - running.end).sec) < 1.0
+    assert abs((seen["cleared"] - running.end).sec) < 1.0
+    assert abs((seen["end"] - seen["start"]).sec - scheduler._schedule_range.to_value(u.second)) < 1.0
+
+
+@pytest.mark.asyncio
+async def test_schedule_worker_ignores_stale_running_observation(mocker) -> None:
+    # stale in_progress obs left behind by a killed mastermind, end in the past: never plan in the past
+    scheduler = make_scheduler()
+    scheduler._safety_time = 20 * u.second
+    stale = _running_obs(-1800, -600)
+
+    before = Time.now()
+    seen = await _run_worker_once(mocker, scheduler, stale)
+
+    assert seen["start"] >= before + 19 * u.second
+    assert seen["cleared"] >= before + 19 * u.second
+
+
+@pytest.mark.asyncio
+async def test_schedule_worker_keeps_later_schedule_start(mocker) -> None:
+    scheduler = make_scheduler()
+    scheduler._safety_time = 0 * u.second
+    scheduler._schedule_start = Time.now() + 3600 * u.second
+    running = _running_obs(-60, 60)  # ends before the requested start
+
+    seen = await _run_worker_once(mocker, scheduler, running)
+
+    assert abs((seen["start"] - scheduler._schedule_start).sec) < 1.0
+
+
+@pytest.mark.asyncio
+async def test_schedule_worker_without_running_observation_uses_safety_time(mocker) -> None:
+    scheduler = make_scheduler()
+    scheduler._safety_time = 20 * u.second
+
+    before = Time.now()
+    seen = await _run_worker_once(mocker, scheduler, None)
+
+    assert seen["start"] >= before + 19 * u.second
 
 
 @pytest.mark.asyncio

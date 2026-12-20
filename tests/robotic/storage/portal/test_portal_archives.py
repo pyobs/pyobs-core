@@ -1103,3 +1103,14 @@ def test_observation_from_the_portal_with_priority_validates() -> None:
 
     assert Observation.model_validate(payload).priority == 4.0
     assert Observation.model_validate({**payload, "priority": None}).priority is None
+
+
+@pytest.mark.asyncio
+async def test_obs_get_current_prefers_latest_end_among_in_progress() -> None:
+    archive = make_obs_archive()
+    stale = make_obs(make_task(), start=T0, end=T1, state=ObservationState.IN_PROGRESS)
+    current = make_obs(make_task(), start=T0, end=T1 + TimeDelta(600 * u.second), state=ObservationState.IN_PROGRESS)
+    archive._observations = ObservationList([current, stale])
+    result = await archive.get_current_observation()
+    assert result is not None
+    assert result.end == current.end

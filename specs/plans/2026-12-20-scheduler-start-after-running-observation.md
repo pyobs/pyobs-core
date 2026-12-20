@@ -1,6 +1,6 @@
 # Plan: scheduler must start after the running observation, never in the past
 
-Status: **proposed** (2026-12-20)
+Status: **implemented** (2026-12-20)
 Repos: pyobs-core
 
 Facts are marked **[v]** (verified in code, 2026-12-20) or **[i]** (inferred or reported, not checked).

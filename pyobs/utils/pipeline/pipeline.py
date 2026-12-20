@@ -40,7 +40,11 @@ class Pipeline(Object, PipelineMixin):
 
     @staticmethod
     def _combine_calib_images(
-        images: list[Image], bias: Image | None = None, normalize: bool = False, method: str = "average"
+        images: list[Image],
+        bias: Image | None = None,
+        normalize: bool = False,
+        method: str = "average",
+        keep_uncertainty: bool = False,
     ) -> Image:
         """Combine a list of given images.
 
@@ -49,6 +53,10 @@ class Pipeline(Object, PipelineMixin):
             bias: If given, subtract from images before combining them.
             normalize: If True, images are normalized to median of 1 before and after combining them.
             method: Method for combining images.
+            keep_uncertainty: If True, the master carries the standard error of the mean of the stack as uncertainty
+                (ccdproc divides the std of the stack by sqrt(N)).
+                Otherwise it has none: it is as large as the data itself, so a 4096x4096 master would no longer fit
+                through the archive's upload limit.
         """
 
         # get bias
@@ -80,16 +88,16 @@ class Pipeline(Object, PipelineMixin):
             sigma_clip_high_thresh=5,
             mem_limit=2e9,
             unit="adu",
-            combine_uncertainty_function=np.ma.std,
+            combine_uncertainty_function=np.ma.std if keep_uncertainty else None,
         )
 
         # normalize?
         if normalize:
             combined = combined.divide(np.median(combined.data), handle_meta="first_found")
 
-        # drop the scatter of the stack: it is as large as the data itself, so a 4096x4096 master no longer fits through
-        # the archive's upload limit, and nothing reads it (calibration only uses the master's data)
-        combined.uncertainty = None
+        # without keep_uncertainty, drop whatever uncertainty ccdproc produced (it is as large as the data itself)
+        if not keep_uncertainty:
+            combined.uncertainty = None
 
         # to Image and copy header
         image = Image.from_ccddata(combined)
@@ -108,40 +116,45 @@ class Pipeline(Object, PipelineMixin):
             None, partial(self._combine_calib_images, images, **kwargs)
         )
 
-    async def create_master_bias(self, images: list[Image]) -> Image:
+    async def create_master_bias(self, images: list[Image], keep_uncertainty: bool = False) -> Image:
         """Create master bias frame.
 
         Args:
             images: List of raw bias frames.
+            keep_uncertainty: Keep the standard error of the mean as uncertainty.
 
         Returns:
             Master bias frame.
         """
-        return await self._combine_calib_images_async(images)
+        return await self._combine_calib_images_async(images, keep_uncertainty=keep_uncertainty)
 
-    async def create_master_dark(self, images: list[Image], bias: Image) -> Image:
+    async def create_master_dark(self, images: list[Image], bias: Image, keep_uncertainty: bool = False) -> Image:
         """Create master dark frame.
 
         Args:
             images: List of raw dark frames.
             bias: Bias frame to subtract from images.
+            keep_uncertainty: Keep the standard error of the mean as uncertainty.
 
         Returns:
             Master dark frame.
         """
-        return await self._combine_calib_images_async(images, bias=bias)
+        return await self._combine_calib_images_async(images, bias=bias, keep_uncertainty=keep_uncertainty)
 
-    async def create_master_flat(self, images: list[Image], bias: Image) -> Image:
+    async def create_master_flat(self, images: list[Image], bias: Image, keep_uncertainty: bool = False) -> Image:
         """Create master flat frame.
 
         Args:
             images: List of raw flat frames.
             bias: Bias frame to subtract from images.
+            keep_uncertainty: Keep the standard error of the mean as uncertainty.
 
         Returns:
             Master flat frame.
         """
-        return await self._combine_calib_images_async(images, bias=bias, normalize=True, method="median")
+        return await self._combine_calib_images_async(
+            images, bias=bias, normalize=True, method="median", keep_uncertainty=keep_uncertainty
+        )
 
     async def calibrate(self, image: Image) -> Image:
         """Calibrate a single science frame.

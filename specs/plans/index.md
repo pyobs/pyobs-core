@@ -443,3 +443,6 @@ Implementation plans, checklist-style. Newest at the bottom.
 - [2026-12-20-mastermind-abort-state.md](2026-12-20-mastermind-abort-state.md): Mastermind writes ABORTED for the
   running observation on shutdown (from `close()`, before the archive closes) and aborts stale `in_progress`
   observations at startup. **proposed** (Repos: pyobs-core)
+- [2026-12-20-reduction-store-uncertainty-and-mask.md](2026-12-20-reduction-store-uncertainty-and-mask.md): `Reduction`
+  flags `store_uncertainty` and `store_mask`; by default `UNCERT`/`MASK` are stripped from all stored masters and
+  calibrated frames (HTTP 413 on the archive upload). **implemented** (Repos: pyobs-core)

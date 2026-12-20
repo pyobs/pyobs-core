@@ -473,3 +473,97 @@ async def test_progress_callback_error_in_callback_does_not_abort_reduction(tmp_
     await reduction("siteA", "2024-01-01")
 
     assert (tmp_path / "out" / "obj0.fits").exists()
+
+
+# ── storing uncertainty and mask ─────────────────────────────────────────────
+
+
+def _image_with_uncert_and_mask(fname: str) -> Image:
+    image = Image(
+        data=np.ones((4, 4), dtype=np.float32),
+        mask=np.zeros((4, 4), dtype=bool),
+        uncertainty=np.ones((4, 4), dtype=np.float32),
+    )
+    image.header.update(make_frame_headers(fname=fname))
+    return image
+
+
+def _extension_names(path: Path) -> list[str]:
+    from astropy.io import fits
+
+    with fits.open(path) as hdus:
+        return [hdu.name for hdu in hdus]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "store_uncertainty,store_mask,expected",
+    [(False, False, []), (True, False, ["UNCERT"]), (False, True, ["MASK"]), (True, True, ["MASK", "UNCERT"])],
+)
+async def test_master_calib_storage_strips_uncert_and_mask(
+    tmp_path: Path, store_uncertainty: bool, store_mask: bool, expected: list[str]
+) -> None:
+    archive = LocalArchive(root=str(tmp_path / "in"))
+    reduction = Reduction(
+        archive=archive,
+        pipeline=Pipeline(steps=[]),
+        output=str(tmp_path / "out"),
+        store_uncertainty=store_uncertainty,
+        store_mask=store_mask,
+    )
+    master = _image_with_uncert_and_mask("master.fits")
+
+    await reduction._store_master_calib(master, ImageType.BIAS, "cam1", "1x1", None, None)
+
+    written = next((tmp_path / "out").glob("*.fits"))
+    assert sorted(set(_extension_names(written)) - {"PRIMARY"}) == expected
+    # the cached/original master is untouched
+    assert master.safe_uncertainty is not None
+    assert master.safe_mask is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "store_uncertainty,store_mask,expected",
+    [(False, False, []), (True, True, ["MASK", "UNCERT"])],
+)
+async def test_calibrated_frame_storage_strips_uncert_and_mask(
+    mocker: MockerFixture, tmp_path: Path, store_uncertainty: bool, store_mask: bool, expected: list[str]
+) -> None:
+    in_dir = tmp_path / "in"
+    in_dir.mkdir()
+    write_fits(in_dir / "raw.fits", **make_frame_headers(fname="raw.fits"))
+    pipeline = Pipeline(steps=[])
+    calibrated = _image_with_uncert_and_mask("raw.fits")
+    mocker.patch.object(pipeline, "calibrate", return_value=calibrated)
+
+    reduction = Reduction(
+        archive=LocalArchive(root=str(in_dir)),
+        pipeline=pipeline,
+        output=str(tmp_path / "out"),
+        create_calibs=False,
+        store_uncertainty=store_uncertainty,
+        store_mask=store_mask,
+    )
+    await reduction("siteA", "2024-01-01")
+
+    written = tmp_path / "out" / "raw.fits"
+    assert sorted(set(_extension_names(written)) - {"PRIMARY"}) == expected
+    # the image returned by the pipeline is not modified
+    assert calibrated.safe_uncertainty is not None
+    assert calibrated.safe_mask is not None
+
+
+@pytest.mark.asyncio
+async def test_store_uncertainty_is_passed_to_master_creation(tmp_path: Path, mocker: MockerFixture) -> None:
+    pipeline = Pipeline(steps=[])
+    create = mocker.patch.object(pipeline, "create_master_bias", return_value=_image_with_uncert_and_mask("b.fits"))
+    archive = mocker.MagicMock(spec=Archive)
+    archive.list_frames = mocker.AsyncMock(return_value=[FrameInfo(), FrameInfo(), FrameInfo()])
+    archive.download_frames = mocker.AsyncMock(return_value=[Image(data=np.zeros((2, 2)))] * 3)
+    archive.upload_frames = mocker.AsyncMock()
+
+    for flag in (False, True):
+        reduction = Reduction(archive=archive, pipeline=pipeline, output=str(tmp_path), store_uncertainty=flag)
+        await reduction._create_master_calib("2024-01-01", "cam1", ImageType.BIAS, "1x1")
+        assert create.call_args.kwargs["keep_uncertainty"] is flag

@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries were converted from the former CHANGELOG.rst.
 
+## [Unreleased]
+
+### Added
+
+- `Reduction` has two new parameters, `store_uncertainty` and `store_mask`. With `store_uncertainty`, the `UNCERT`
+  extension is stored in all files written, and the master calibration frames carry the standard error of the mean of
+  the stack again (dropped in 2.44.2). With `store_mask`, the `MASK` extension is stored. Both extensions are as large
+  as the image, so the archive must accept uploads of ~150 MB per 4096x4096 file (nginx `client_max_body_size`). See
+  `specs/plans/2026-12-20-reduction-store-uncertainty-and-mask.md`.
+- `Pipeline.create_master_bias/dark/flat()` take a `keep_uncertainty` argument (default False).
+
+### Changed
+
+- `Reduction` no longer stores `UNCERT` and `MASK` in calibrated science frames by default (they made a 1x1 frame
+  ~150 MB uncompressed, rejected with HTTP 413 by an archive with a 100 MB upload limit). Pipeline steps such as
+  photometry still see the uncertainty. Set `store_uncertainty` / `store_mask` to keep them.
+
 ## [2.45.2] - 2026-12-20
 
 ### Fixed

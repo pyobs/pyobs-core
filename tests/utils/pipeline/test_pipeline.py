@@ -187,3 +187,46 @@ def test_combine_calib_images_file_has_no_uncert_extension() -> None:
 
     assert "UNCERT" not in names
     assert master.data.shape == (20, 30)
+
+
+def test_combine_calib_images_keep_uncertainty_is_error_of_mean() -> None:
+    rng = np.random.default_rng(1)
+    n, sigma = 25, 4.0
+    images = []
+    for i in range(n):
+        image = Image(data=rng.normal(1000.0, sigma, (60, 60)).astype(np.float32))
+        image.header["FNAME"] = f"bias{i}.fits.fz"
+        images.append(image)
+
+    master = Pipeline._combine_calib_images(images, keep_uncertainty=True)
+
+    # standard error of the mean (sigma / sqrt(N)), not the scatter of the stack
+    assert master.safe_uncertainty is not None
+    assert np.median(master.uncertainty) == pytest.approx(sigma / np.sqrt(n), rel=0.1)
+
+
+def test_combine_calib_images_keep_uncertainty_file_has_uncert_extension() -> None:
+    images = [_calib_image(f"bias{i}", 100.0 + i) for i in range(3)]
+
+    master = Pipeline._combine_calib_images(images, keep_uncertainty=True)
+
+    with io.BytesIO() as bio:
+        master.writeto(bio)
+        bio.seek(0)
+        with fits.open(bio) as hdus:
+            names = [hdu.name for hdu in hdus]
+
+    assert "UNCERT" in names
+
+
+@pytest.mark.asyncio
+async def test_create_master_passes_keep_uncertainty() -> None:
+    pipeline = Pipeline(steps=[])
+    bias = Pipeline._combine_calib_images([_calib_image(f"b{i}", 100.0 + i) for i in range(3)])
+    images = [_calib_image(f"x{i}", 1000.0 + i) for i in range(3)]
+
+    assert (await pipeline.create_master_bias(images)).safe_uncertainty is None
+    assert (await pipeline.create_master_bias(images, keep_uncertainty=True)).safe_uncertainty is not None
+    assert (await pipeline.create_master_dark(images, bias, keep_uncertainty=True)).safe_uncertainty is not None
+    assert (await pipeline.create_master_flat(images, bias, keep_uncertainty=True)).safe_uncertainty is not None
+    assert (await pipeline.create_master_flat(images, bias)).safe_uncertainty is None

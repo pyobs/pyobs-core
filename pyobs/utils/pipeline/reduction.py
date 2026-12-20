@@ -45,6 +45,8 @@ class Reduction(ReductionBase):
         progress_callback: ProgressCallback | None = None,
         dark_exptime_tolerance: float = 0.01,
         min_darks_per_group: int = 3,
+        store_uncertainty: bool = False,
+        store_mask: bool = False,
     ):
         """Creates a Reduction object for reducing a given observation period.
 
@@ -63,6 +65,14 @@ class Reduction(ReductionBase):
                 into per-exptime master series -- see pyobs.utils.exptime_grouping.
             min_darks_per_group: Minimum number of raw frames in a per-exptime DARK group to
                 combine a master dark from; smaller groups are skipped individually.
+            store_uncertainty: If True, the UNCERT extension is stored in all files written (calibrated science
+                frames and master calibration frames, the latter carrying the standard error of the mean of the
+                stack). If False, it is removed from them before storing; pipeline steps still see it.
+            store_mask: If True, the MASK extension is stored in all files written. If False, it is removed
+                before storing.
+
+        Both extensions are as large as the image data, so a 4096x4096 file grows from ~64 MB to ~150 MB
+        uncompressed. With either one on, the archive must accept such uploads (nginx client_max_body_size).
         """
         super().__init__(archive=archive, pipeline=pipeline, min_flats=min_flats, progress_callback=progress_callback)
 
@@ -74,6 +84,8 @@ class Reduction(ReductionBase):
         self._calib_science = calib_science
         self._dark_exptime_tolerance = dark_exptime_tolerance
         self._min_darks_per_group = min_darks_per_group
+        self._store_uncertainty = store_uncertainty
+        self._store_mask = store_mask
 
         # make sure the local output directory exists
         if self._store_local:
@@ -91,6 +103,18 @@ class Reduction(ReductionBase):
         self._frames_failed = 0
         self._calibs_failed = 0
 
+    def _prepare_for_storage(self, image: Image) -> Image:
+        """Returns the image to write: a copy without the UNCERT/MASK that are not to be stored. A copy, since masters
+        stay cached and are used for calibration later."""
+        if self._store_uncertainty and self._store_mask:
+            return image
+        stripped = image.copy()
+        if not self._store_uncertainty:
+            stripped.uncertainty = None
+        if not self._store_mask:
+            stripped.mask = None
+        return stripped
+
     async def _store_master_calib(
         self,
         calib: Image,
@@ -104,14 +128,15 @@ class Reduction(ReductionBase):
         master calibration frame. Shared by _create_master_calib (BIAS/SKYFLAT, one master) and
         _create_master_darks (DARK, one master per exptime group)."""
         calib.format_filename(self._fmt_calib)
+        to_store = self._prepare_for_storage(calib)
 
         if self._store_local:
             path = os.path.join(self._store_local, calib.header["FNAME"])
             log.info("Storing master calibration frame as %s...", path)
-            calib.writeto(path, overwrite=True)
+            to_store.writeto(path, overwrite=True)
         else:
             log.info("Uploading master calibration frame as %s...", calib.header["FNAME"])
-            await self._output_archive.upload_frames([calib])
+            await self._output_archive.upload_frames([to_store])
 
         self._report_progress(
             MasterCalibCreated(
@@ -163,7 +188,7 @@ class Reduction(ReductionBase):
         calib: Image | None = None
         if image_type == ImageType.BIAS:
             # BIAS are easy, just combine
-            calib = await self._pipeline.create_master_bias(images)
+            calib = await self._pipeline.create_master_bias(images, keep_uncertainty=self._store_uncertainty)
             if calib is None:
                 log.warning("Could not create master bias.")
                 return None
@@ -184,7 +209,7 @@ class Reduction(ReductionBase):
                 return None
 
             # combine
-            calib = await self._pipeline.create_master_flat(images, bias=bias)
+            calib = await self._pipeline.create_master_flat(images, bias=bias, keep_uncertainty=self._store_uncertainty)
             if calib is None:
                 log.warning("Could not create master flat.")
                 return None
@@ -264,7 +289,7 @@ class Reduction(ReductionBase):
                 log.warning("Too few (%d) dark frames at %s, skipping...", len(images), label)
                 continue
 
-            calib = await self._pipeline.create_master_dark(images, bias=bias)
+            calib = await self._pipeline.create_master_dark(images, bias=bias, keep_uncertainty=self._store_uncertainty)
             if calib is None:
                 log.warning("Could not create master dark at %s.", label)
                 continue
@@ -322,13 +347,14 @@ class Reduction(ReductionBase):
                 calibrated = await self._pipeline.calibrate(image)
 
                 # save/upload
+                to_store = self._prepare_for_storage(calibrated)
                 if self._store_local:
                     path = os.path.join(self._store_local, calibrated.header["FNAME"])
                     log.info("(%d/%d) Storing calibrated images as %s...", i, total, path)
-                    calibrated.writeto(path, overwrite=True)
+                    to_store.writeto(path, overwrite=True)
                 else:
                     log.info("(%d/%d) Uploading calibrated images as %s...", i, total, calibrated.header["FNAME"])
-                    await self._output_archive.upload_frames([calibrated])
+                    await self._output_archive.upload_frames([to_store])
 
                 self._frames_done += 1
                 self._frames_calibrated += 1

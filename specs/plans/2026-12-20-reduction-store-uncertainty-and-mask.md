@@ -35,9 +35,9 @@ the uncertainty.
   scatter.
 - **Master `UNCERT` is not read by anything today, but it would be if stored** **[v/i]**. `Calibration` converts masters
   with `to_ccddata()`, and ccdproc propagates a master's uncertainty into the science uncertainty (quadrature). The
-  scatter is `np.ma.std` of the stack (not the error of the mean, so it overstates by ~sqrt(N)). With the flag on, the
-  science `UNCERT` values change relative to today (masters without UNCERT). It restores the pre-#1211 behaviour.
-  See the still-open point at the end.
+  scatter is `np.ma.std` of the stack (`combine_uncertainty_function=np.ma.std`), not the error of the mean, so it
+  overstates by ~sqrt(N) and would inflate the science `UNCERT`, mainly in the read-noise term. The plan therefore
+  stores the error of the mean instead (design point 2).
 - **Masters are cached in memory and reused for calibration in the same run** **[v]**
   (`ReductionBase._master_frames`, `reduction.py:179,196,274`). The strip step must not modify the cached object.
 - **Photometry reads the uncertainty** **[v]** (`_sep_aperture_photometry.py` passes `err=image.safe_uncertainty`), so
@@ -55,18 +55,24 @@ the uncertainty.
 
 1. `Pipeline._combine_calib_images(..., keep_uncertainty: bool = False)`: only `combined.uncertainty = None` when
    `keep_uncertainty` is False. Update the comment (point to the flag).
-2. `Pipeline.create_master_bias/dark/flat(..., keep_uncertainty: bool = False)`, passed through
+2. Master uncertainty is the error of the mean, not the stack scatter: replace `np.ma.std` by a function returning
+   `np.ma.std(arr, axis) / np.sqrt(arr.count(axis))` (`count` = unclipped, unmasked frames per pixel, so sigma-clipped
+   pixels use their real N). For `method="median"` (flats) multiply by 1.253 (asymptotic error of a median of normal
+   data) **[i]**, or document it as the mean's error; decide when implementing, the difference is a constant factor.
+   The existing normalisation division (`combined.divide(median)`) already scales the uncertainty. Only built when
+   `keep_uncertainty` is True (skips the std computation otherwise, saves time and memory).
+3. `Pipeline.create_master_bias/dark/flat(..., keep_uncertainty: bool = False)`, passed through
    `_combine_calib_images_async`. Default False keeps `Pipeline` callers unchanged.
-3. `Reduction.__init__(..., store_uncertainty: bool = False, store_mask: bool = False)` + docstring entries (what is stripped, that
+4. `Reduction.__init__(..., store_uncertainty: bool = False, store_mask: bool = False)` + docstring entries (what is stripped, that
    steps still see it, the upload size and the nginx dependency).
-4. `Reduction` passes `keep_uncertainty=self._store_uncertainty` to the three `create_master_*` calls
+5. `Reduction` passes `keep_uncertainty=self._store_uncertainty` to the three `create_master_*` calls
    (`reduction.py:166,187,267`).
-5. Private `Reduction._prepare_for_storage(image) -> Image`: returns `image` unchanged if both flags are on, else
+6. Private `Reduction._prepare_for_storage(image) -> Image`: returns `image` unchanged if both flags are on, else
    `image.copy()` with `uncertainty = None` if `store_uncertainty` is off and `mask = None` if `store_mask` is off. Copy (not in-place) because masters stay cached and are
    used for calibration. The copy costs one mask/uncertainty array copy per frame (tens of ms), negligible.
    Called in `_store_master_calib` before both the local write and the upload, and in `_calib_data` before both. Local
    output is stripped as well, so the flags mean the same everywhere.
-6. No change to `Calibration`, `Image.writeto` or the archive classes.
+7. No change to `Calibration`, `Image.writeto` or the archive classes.
 
 ### Decisions on the points raised
 
@@ -103,6 +109,8 @@ New, `tests/utils/pipeline/test_reduction.py` (fake archive/pipeline as in the e
 - Strip does not mutate the cached master (`_master_frames` entry still has its mask) and does not mutate the frame the
   pipeline returned.
 - `store_uncertainty` is passed to `create_master_bias/dark/flat` as `keep_uncertainty`; `store_mask` does not affect the combine.
+- Master uncertainty with `keep_uncertainty=True`: for N identical-noise frames, `UNCERT` is about sigma/sqrt(N) (not
+  sigma), a sigma-clipped pixel uses its reduced N, and `keep_uncertainty=False` still yields `None`.
 - `Pipeline.calibrate` itself still returns an image with uncertainty (steps rely on it).
 
 Checks: `uv run ruff check`, `uv run black --check`, `uv run pyrefly check`, `uv run pytest tests/utils/pipeline`.
@@ -123,6 +131,4 @@ After the new image is on `mc` and a night is re-run:
 Decided by Tim (2026-12-20): two flags (`store_uncertainty`, `store_mask`); strip for local `output` too; return the
 nginx limit to 100M after deployment; minor release (2.46.0).
 
-Still open: with `store_uncertainty` on, the master `UNCERT` is the stack std (not std/sqrt(N)), so the science `UNCERT`
-is inflated, mainly in the read-noise term. Kept as the pre-#1211 behaviour; correcting it (std/sqrt(N)) is a separate
-follow-up, not part of this plan.
+Nothing open. The sqrt(N) correction of the master uncertainty is part of this plan (design point 2).

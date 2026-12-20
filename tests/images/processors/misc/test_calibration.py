@@ -7,6 +7,7 @@ from astropy.table import Table
 
 import pyobs.utils.pipeline
 from pyobs.images import Image
+from pyobs.images.meta import CalibrationFailed
 from pyobs.images.processors.calibration import Calibration
 from pyobs.images.processors.calibration._ccddata_calibrator import _CCDDataCalibrator
 from pyobs.robotic.utils.archive import Archive
@@ -136,6 +137,7 @@ async def test_call_calibration_not_found(mocker, caplog):
 
     assert caplog.records[0].message == "Could not find calibration frames: Test"
     assert image == result_image
+    assert result_image.get_meta(CalibrationFailed).reason == "Test"
 
 
 def test_ccddata_calibrator_drops_preexisting_catalog_before_trim():

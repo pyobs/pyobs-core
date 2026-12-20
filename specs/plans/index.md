@@ -446,3 +446,6 @@ Implementation plans, checklist-style. Newest at the bottom.
 - [2026-12-20-reduction-store-uncertainty-and-mask.md](2026-12-20-reduction-store-uncertainty-and-mask.md): `Reduction`
   flags `store_uncertainty` and `store_mask`; by default `UNCERT`/`MASK` are stripped from all stored masters and
   calibrated frames (HTTP 413 on the archive upload). **implemented** (Repos: pyobs-core)
+- [2026-12-20-archive-frame-valid-flag.md](2026-12-20-archive-frame-valid-flag.md): `valid` and `invalid_reason`
+  on archive frames; invalid frames are hidden from the list API by default, so old clients skip them too.
+  **phase 1 implemented** (Repos: pyobs-archive, pyobs-core, pyobs-pipeline)

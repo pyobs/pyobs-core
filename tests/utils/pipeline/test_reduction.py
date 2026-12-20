@@ -8,6 +8,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 from pyobs.images import Image
+from pyobs.images.processors.calibration import Calibration
 from pyobs.robotic.utils.archive import Archive, FrameInfo
 from pyobs.robotic.utils.archive.local_archive import LocalArchive
 from pyobs.utils.enums import ImageType
@@ -567,3 +568,23 @@ async def test_store_uncertainty_is_passed_to_master_creation(tmp_path: Path, mo
         reduction = Reduction(archive=archive, pipeline=pipeline, output=str(tmp_path), store_uncertainty=flag)
         await reduction._create_master_calib("2024-01-01", "cam1", ImageType.BIAS, "1x1")
         assert create.call_args.kwargs["keep_uncertainty"] is flag
+
+
+# ── uncalibrated frames ─────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_frame_without_calibration_frames_is_not_stored(tmp_path: Path) -> None:
+    in_dir = tmp_path / "in"
+    out_dir = tmp_path / "out"
+    in_dir.mkdir()
+    out_dir.mkdir()
+    write_fits(in_dir / "raw.fits", **make_frame_headers(fname="raw.fits"))
+
+    archive = LocalArchive(root=str(in_dir))
+    pipeline = Pipeline(steps=[Calibration(archive)])
+    reduction = Reduction(archive=archive, pipeline=pipeline, output=str(out_dir), create_calibs=False)
+    result = await reduction("siteA", "2024-01-01")
+
+    assert (result.frames_calibrated, result.frames_failed) == (0, 1)
+    assert list(out_dir.iterdir()) == []

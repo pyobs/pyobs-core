@@ -118,6 +118,7 @@ The available meta classes are:
 - :class:`~pyobs.images.meta.SkyOffsets` — two :class:`~astropy.coordinates.SkyCoord` objects
 - :class:`~pyobs.images.meta.OnSkyDistance` — on-sky separation in arcseconds
 - :class:`~pyobs.images.meta.ExpTime` — recommended next exposure time
+- :class:`~pyobs.images.meta.CalibrationFailed` — set by ``Calibration`` on a frame it could not calibrate
 
 
 Image processors

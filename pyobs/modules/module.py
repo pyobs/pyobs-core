@@ -454,8 +454,14 @@ class Module(Object, IModule, IConfig):
 
         await self.set_state(ModuleState.READY)
 
+    async def before_close(self) -> None:
+        """Called at the start of close(), while the child objects (archives, connections, ...) are still open. For
+        work that needs them, e.g. writing a final state somewhere. Must not raise and should not take long, since
+        it delays the shutdown. A MultiModule calls it on all its sub-modules before it closes anything."""
+
     async def close(self) -> None:
         """Close module."""
+        await self.before_close()
         await Object.close(self)
 
         # close comm
@@ -1151,6 +1157,9 @@ class MultiModule(Module):
 
     async def close(self) -> None:
         """Cancel sub-module tasks and close shared objects."""
+        # before anything is cancelled or closed, the sub-modules may share objects
+        await asyncio.gather(*(mod.before_close() for mod in self._modules.values()), return_exceptions=True)
+
         for task in getattr(self, "_module_tasks", []):
             task.cancel()
 

@@ -135,11 +135,11 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
         await self.comm.set_state(IRunning, RunningState(running=self._running))
         await self._publish_robotic_state()
 
-    async def close(self) -> None:
-        """Close module. A running observation is marked as aborted first: Module.close() closes the archive, and
-        the run loop is only cancelled after that, so it could no longer write anything."""
+    async def before_close(self) -> None:
+        """Mark a running observation as aborted. Closing the module closes the archive, and the run loop is only
+        cancelled after that, so it could no longer write anything. Also called by a MultiModule before it closes
+        shared objects, which may include the archive."""
         await self._abort_current_observation()
-        await Module.close(self)
 
     async def _abort_current_observation(self) -> None:
         """Mark the running observation as aborted in the archive and tell the scheduler. Never raises and is

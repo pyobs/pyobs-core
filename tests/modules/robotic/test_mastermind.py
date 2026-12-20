@@ -517,7 +517,6 @@ def _running(mm: Mastermind, mocker) -> Observation:
     mm._task = obs.task
     mm._observation = obs
     mm._obsnum = "20261220-001"
-    mocker.patch("pyobs.modules.robotic.mastermind.Module.close", new=AsyncMock())
     return obs
 
 
@@ -528,7 +527,7 @@ async def test_close_aborts_running_observation_before_closing(mocker) -> None:
     order = MagicMock()
     order.attach_mock(mm._observation_archive.update_observation, "update")
     order.attach_mock(mm._comm.send_event, "event")
-    order.attach_mock(mocker.patch("pyobs.modules.robotic.mastermind.Module.close", new=AsyncMock()), "close")
+    order.attach_mock(mocker.patch("pyobs.modules.module.Object.close", new=AsyncMock()), "close")
 
     await mm.close()
 
@@ -543,13 +542,11 @@ async def test_close_aborts_running_observation_before_closing(mocker) -> None:
 async def test_close_without_running_observation_does_nothing(mocker) -> None:
     mm = make_mastermind()
     _prepare(mm, [])
-    module_close = mocker.patch("pyobs.modules.robotic.mastermind.Module.close", new=AsyncMock())
 
-    await mm.close()
+    await mm.before_close()
 
     mm._observation_archive.update_observation.assert_not_awaited()
     mm._comm.send_event.assert_not_awaited()
-    module_close.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -558,7 +555,7 @@ async def test_close_survives_failing_archive(mocker) -> None:
     _running(mm, mocker)
     mm._observation_archive.update_observation = AsyncMock(side_effect=RuntimeError("portal down"))
 
-    await mm.close()
+    await mm.before_close()
 
     assert len(_sent(mm, TaskFailedEvent)) == 1
 
@@ -574,7 +571,7 @@ async def test_close_survives_hanging_archive(mocker) -> None:
 
     mm._observation_archive.update_observation = hang
 
-    await asyncio.wait_for(mm.close(), 5)
+    await asyncio.wait_for(mm.before_close(), 5)
 
     assert len(_sent(mm, TaskFailedEvent)) == 1
 
@@ -585,7 +582,7 @@ async def test_close_survives_failing_event(mocker) -> None:
     obs = _running(mm, mocker)
     mm._comm.send_event = AsyncMock(side_effect=RuntimeError("comm gone"))
 
-    await mm.close()
+    await mm.before_close()
 
     mm._observation_archive.update_observation.assert_awaited_once_with(obs)
     assert obs.state == ObservationState.ABORTED

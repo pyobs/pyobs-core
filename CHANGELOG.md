@@ -19,6 +19,9 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 - `Mastermind` marks the running observation as aborted (with its end time) and sends a `TaskFailedEvent` when the
   module is stopped. Before, it stayed `in_progress` in the portal. Observations still `in_progress` after a crash or
   kill are marked as aborted when `Mastermind` starts.
+- The same works for a `Mastermind` in a `MultiModule` that closes a shared archive. New hook
+  `Module.before_close()`, called at the start of `Module.close()` and, for all sub-modules, before
+  `MultiModule.close()` cancels or closes anything.
 
 ## [2.45.1] - 2026-12-20
 

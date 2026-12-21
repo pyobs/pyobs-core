@@ -46,8 +46,8 @@ class RotationState:
 ```
 
 Wire compatibility: `_xml_to_dataclass` (`pyobs/comm/xmpp/serializer.py:315`) only reads the
-fields of the local dataclass, so older clients ignore `position`, and `None` is omitted when
-serialising.
+fields of the local dataclass, so older clients ignore `position`. `None` is sent as `<nil/>`, and a
+payload from an older module without the element decodes to `None`.
 
 The FITS header of a tracking device writes the offset as `DEROTOFF`; `FitsHeaderMixin`
 (`pyobs/mixins/fitsheader.py:468`) already computes `POSANG = rotation - DEROTOFF` from it, so the

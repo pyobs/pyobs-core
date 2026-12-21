@@ -88,6 +88,7 @@ class Seeing(Module, PipelineMixin):
     - ``time``: DATE-OBS of the image.
     - ``fwhm``: median FWHM of the fitted profiles in arcsec.
     - ``fwhm_zenith``: ``fwhm / airmass**0.6``.
+    - ``seeing``: same as ``fwhm_zenith``, under the name that pyobs-weather's ``Seeing`` sensor reads.
     - ``hfd``: median half-flux diameter from the catalog in arcsec.
     - ``ellipticity``: median ellipticity of the fitted profiles.
     - ``elongation_angle``: direction of the long axis relative to the vertical in degrees, in (-90, 90]. Positive
@@ -257,11 +258,13 @@ class Seeing(Module, PipelineMixin):
             hfd = 2.0 * float(np.median(stars["fluxrad50"][used])) * pixel_scale
 
         airmass = header.get("AIRMASS")
+        fwhm_zenith = None if airmass is None else fwhm / airmass**0.6
         return {
             "time": header["DATE-OBS"] if "DATE-OBS" in header else Time.now().isot,
             "fwhm": fwhm,
             "hfd": hfd,
-            "fwhm_zenith": None if airmass is None else fwhm / airmass**0.6,
+            "fwhm_zenith": fwhm_zenith,
+            "seeing": fwhm_zenith,
             "ellipticity": float(np.median(ellipticities)),
             "elongation_angle": self._elongation_angle(image, wcs.celestial, ellipticities, angles),
             "n_stars": len(fits),

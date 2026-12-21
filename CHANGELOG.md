@@ -9,16 +9,32 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
-### Changed
-- `Seeing` module: can run a `pipeline` (e.g. source detection) on images, only uses object frames, fits Moffat profiles to the
-  brightest unflagged and unsaturated stars, and needs `min_stars` of them. It now publishes `fwhm`, `fwhm_zenith`, `hfd`,
-  `ellipticity`, `elongation_angle`, `n_stars`, `airmass`, `filter`, `exptime` and `focus`, with DATE-OBS as `time`.
-  The field `seeing` and the option `correct_for_airmass` are gone (breaking).
+## [2.50.2] - 2026-12-21
+
+### Fixed
+
+- `PushNotifier` no longer logs firebase-admin's `Message.token` deprecation warning on every push (#1238).
+
+## [2.50.1] - 2026-12-21
 
 ### Added
 
 - `Seeing` module also publishes `seeing` (equal to `fwhm_zenith`), the field that pyobs-weather's `Seeing` sensor
   reads.
+
+## [2.50.0] - 2026-12-21
+
+### Changed
+
+- `Seeing` module: can run a `pipeline` (e.g. source detection) on images, only uses object frames, fits Moffat profiles to the
+  brightest unflagged and unsaturated stars, and needs `min_stars` of them. It now publishes `fwhm`, `fwhm_zenith`, `hfd`,
+  `ellipticity`, `elongation_angle`, `n_stars`, `airmass`, `filter`, `exptime` and `focus`, with DATE-OBS as `time`.
+  The field `seeing` and the option `correct_for_airmass` are gone (breaking).
+
+## [2.49.0] - 2026-12-21
+
+### Added
+
 - `ProjectedOffsets` has a new option `background_2d` (off by default). It removes a 2D background and only
   correlates pixels above 5 sigma. Without it, a bright sky (twilight with a vignetted field) can give false offsets
   of hundreds of pixels, which let auto-guiding drive the telescope off target.

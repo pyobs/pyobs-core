@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 class MoonIlluminationConstraint(Constraint):
     """Maximum Moon illumination (inclusive), ignored when the Moon is below the horizon."""
 
+    check_end: ClassVar[bool] = True
     cost: float = 3.0
     max_phase: float = Field(ge=0.0, le=1.0, default=0.0, json_schema_extra=stricter("lower"))
     req_token: ClassVar[str | None] = "MOONFRAC"

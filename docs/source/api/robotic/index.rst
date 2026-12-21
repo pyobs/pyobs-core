@@ -120,6 +120,8 @@ A :class:`~pyobs.robotic.task.Task` carries four kinds of information:
 **Constraints** answer a binary question: *may this task run right now?* If any constraint returns
 ``False``, the task is excluded from consideration for that time slot entirely. Examples: airmass
 too high, sun still up, outside the allowed time window.
+Constraints on observing conditions (airmass, sun and moon) have to hold at the start and at the estimated
+end of a task, those on the start time (time windows) only at the start.
 
 **Merits** answer a continuous question: *how desirable is it to run this task right now?* All merit
 values for a task are multiplied together (along with ``priority`` and project priority) to produce

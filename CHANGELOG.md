@@ -18,6 +18,10 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 ### Changed
 
 - `ProjectedOffsets` reports no offset if the correlation has no positive peak.
+- `OnDemandScheduler` checks the solar elevation, airmass, moon illumination and moon separation constraints at the
+  estimated end of a task, too, not only at its start. A task that would run into twilight is not scheduled anymore.
+  Constraints set this with the new class attribute `check_end`; `TimeConstraint` and `TimeOfDayConstraint` are still
+  checked at the start only.
 
 ## [2.48.1] - 2026-12-21
 

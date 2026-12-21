@@ -98,3 +98,6 @@ Living architecture/design docs, one per feature or subsystem. Kept around after
   time, numbers as float, 400/422 as `ValueError`) and `BufferedPublisher` (non-blocking queue, backoff,
   drop-oldest, flush on close). *implemented* (plan `2026-12-01-influx-buffered-publisher.md`;
   Repos: pyobs-core, pyobs-allsky-cloudcover)
+- [derotator-irotation.md](derotator-irotation.md): derotators via `IRotation` (angle is an offset on
+  top of the tracked orientation for tracking devices), `BrotAltAzDerotatorTelescope`, Gemini aligned.
+  *proposed* (2026-12-21; Repos: pyobs-core, pyobs-brot, pyobs-gemini)

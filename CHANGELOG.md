@@ -9,6 +9,8 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+## [2.51.0] - 2026-12-21
+
 ### Added
 
 - `SunEventConstraint`: a task may only start within a time window relative to the nearest sunset or sunrise, e.g. 2 to

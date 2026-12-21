@@ -119,6 +119,27 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
 
         return f"{night_str}-{counter:03d}"
 
+    def _estimate_duration(self, task: Task, time: Time) -> float:
+        """Estimated duration of task in seconds, the same way the scheduler plans it.
+
+        Using the raw ``task.duration`` here instead made the ETA (and thus the observation's end
+        in the schedule) disagree with the scheduler's plan, so the schedule showed overlaps and
+        reschedules after a task started planned around the wrong end.
+
+        Args:
+            task: Task to estimate.
+            time: Time the task starts.
+
+        Returns:
+            Estimated duration in seconds, ``task.duration`` if the estimate fails.
+        """
+        capabilities = self._task_archive.get_instrument_capabilities() if self._task_archive is not None else None
+        try:
+            return task.estimate_duration(time=time, instrument_capabilities=capabilities)
+        except Exception:
+            log.exception("Could not estimate duration of task %s, using its duration instead.", task.name)
+            return task.duration
+
     async def open(self) -> None:
         """Open module."""
         await Module.open(self)
@@ -337,7 +358,7 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
 
             # ETA
             now = Time.now()
-            eta = now + self._task.duration * u.second
+            eta = now + self._estimate_duration(self._task, now) * u.second
             window_end = observation.end  # scheduled end, observation.end is overwritten below
             self._task_start = now
             self._task_eta = eta

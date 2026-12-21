@@ -672,6 +672,58 @@ async def test_schedule_worker_ignores_stale_running_observation(mocker) -> None
 
 
 @pytest.mark.asyncio
+async def test_schedule_worker_ignores_just_finished_observation(mocker) -> None:
+    # MONET/N 2026-12-21: the reschedule after TaskFinishedEvent still saw the finished obs as
+    # in_progress (archive cache lags a few seconds) and planned after its ETA
+    scheduler = make_scheduler(trigger_on_task_finished=True)
+    scheduler._safety_time = 20 * u.second
+    finished = _running_obs(-900, 800)
+    finished.obsnum = "20261221-007"
+    await scheduler._on_task_finished(TaskFinishedEvent(name="t1", id=1, obsnum="20261221-007"), "sender")
+
+    before = Time.now()
+    seen = await _run_worker_once(mocker, scheduler, finished)
+
+    assert seen["start"] >= before + 19 * u.second
+    assert seen["start"] < finished.end
+
+
+@pytest.mark.asyncio
+async def test_schedule_worker_keeps_next_run_of_same_task(mocker) -> None:
+    # two runs of the same task end to end: the next run is already in progress, only the
+    # finished one (by obsnum, not task id) may be ignored
+    scheduler = make_scheduler(trigger_on_task_finished=True)
+    scheduler._safety_time = 20 * u.second
+    await scheduler._on_task_finished(TaskFinishedEvent(name="t1", id=1, obsnum="20261221-007"), "sender")
+    next_run = _running_obs(-5, 1700)
+    next_run.obsnum = "20261221-008"
+
+    seen = await _run_worker_once(mocker, scheduler, next_run)
+
+    assert abs((seen["start"] - next_run.end).sec) < 1.0
+
+
+@pytest.mark.asyncio
+async def test_schedule_worker_keeps_running_observation_without_obsnum(mocker) -> None:
+    scheduler = make_scheduler(trigger_on_task_finished=True)
+    scheduler._safety_time = 20 * u.second
+    await scheduler._on_task_finished(TaskFinishedEvent(name="t1", id=1, obsnum=None), "sender")
+    running = _running_obs(-600, 1700)
+
+    seen = await _run_worker_once(mocker, scheduler, running)
+
+    assert abs((seen["start"] - running.end).sec) < 1.0
+
+
+@pytest.mark.asyncio
+async def test_on_task_started_resets_finished_obsnum() -> None:
+    scheduler = make_scheduler()
+    await scheduler._on_task_finished(TaskFinishedEvent(name="t1", id=1, obsnum="20261221-007"), "sender")
+    await scheduler._on_task_started(TaskStartedEvent(name="t1", id=1), "sender")
+    assert scheduler._finished_obsnum is None
+
+
+@pytest.mark.asyncio
 async def test_schedule_worker_keeps_later_schedule_start(mocker) -> None:
     scheduler = make_scheduler()
     scheduler._safety_time = 0 * u.second

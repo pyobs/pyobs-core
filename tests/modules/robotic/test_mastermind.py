@@ -11,10 +11,10 @@ from astropy.coordinates import EarthLocation
 from astropy.utils import iers
 
 from pyobs.comm import Comm
-from pyobs.events import TaskFailedEvent, TaskFinishedEvent, TaskSkippedEvent
+from pyobs.events import TaskFailedEvent, TaskFinishedEvent, TaskSkippedEvent, TaskStartedEvent
 from pyobs.interfaces import FitsHeaderEntry
 from pyobs.modules.robotic.mastermind import Mastermind
-from pyobs.robotic import Observation, ObservationArchive, ObservationState
+from pyobs.robotic import Observation, ObservationArchive, ObservationState, TaskArchive
 from pyobs.robotic.scheduler.constraints import (
     AirmassConstraint,
     MoonIlluminationConstraint,
@@ -484,6 +484,56 @@ async def test_run_thread_task_own_timeout_is_failed_not_aborted(mocker) -> None
 
     assert obs.state == ObservationState.FAILED
     assert len(_sent(mm, TaskFailedEvent)) == 1
+
+
+# ── ETA ──────────────────────────────────────────────────────────────────────
+
+
+class EstimatedTask(LateStartTask):
+    """Task whose estimated duration differs from its duration field, like a script-based task."""
+
+    def estimate_duration(self, time: Time | None = None, instrument_capabilities=None) -> float:
+        return 945.0
+
+
+class FailingEstimateTask(LateStartTask):
+    def estimate_duration(self, time: Time | None = None, instrument_capabilities=None) -> float:
+        raise ValueError("boom")
+
+
+@pytest.mark.asyncio
+async def test_run_thread_eta_uses_estimated_duration(mocker) -> None:
+    # MONET/N 2026-12-21: ETA from task.duration (1800 s) instead of the scheduler's estimate (945 s)
+    # stretched the running observation over the next ones in the schedule
+    mm, obs = _overrun_mastermind(mocker, None, allowed_overrun=None)
+    obs.task = EstimatedTask(id=1, name="ngc", duration=1800.0)
+    before = Time.now()
+
+    await _run_briefly(mm, mocker, iterations=3)
+
+    (started,) = _sent(mm, TaskStartedEvent)
+    assert abs((started.eta - before).sec - 945.0) < 5.0
+
+
+def test_estimate_duration_forwards_instrument_capabilities() -> None:
+    mm = make_mastermind()
+    capabilities = MagicMock()
+    mm._task_archive = MagicMock(spec=TaskArchive)
+    mm._task_archive.get_instrument_capabilities = MagicMock(return_value=capabilities)
+    seen: dict = {}
+
+    class SpyTask(Task):
+        def estimate_duration(self, time: Time | None = None, instrument_capabilities=None) -> float:
+            seen["capabilities"] = instrument_capabilities
+            return 50.0
+
+    assert mm._estimate_duration(SpyTask(id=1, name="t", duration=100.0), Time.now()) == 50.0
+    assert seen["capabilities"] is capabilities
+
+
+def test_estimate_duration_falls_back_to_duration() -> None:
+    mm = make_mastermind()
+    assert mm._estimate_duration(FailingEstimateTask(id=1, name="t", duration=100.0), Time.now()) == 100.0
 
 
 @pytest.mark.asyncio

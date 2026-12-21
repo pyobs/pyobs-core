@@ -1,5 +1,6 @@
 import asyncio
 import time as time_module
+from typing import ClassVar
 
 import astropy.units as u
 import pytest
@@ -9,7 +10,7 @@ from astropy.time import TimeDelta
 
 from pyobs.robotic import Task
 from pyobs.robotic.instruments import InstrumentCapabilities
-from pyobs.robotic.scheduler import DataProvider
+from pyobs.robotic.scheduler import DataProvider, constraints
 from pyobs.robotic.scheduler.constraints import Constraint
 from pyobs.robotic.scheduler.merits import ConstantMerit, TimeWindowMerit
 from pyobs.robotic.scheduler.merits.timewindow import TimeWindow
@@ -450,3 +451,54 @@ async def test_task_without_merits_respects_interval_end() -> None:
     assert [o.task.id for o in schedule].count(1) == 1
     assert all(o.end <= end for o in schedule)
     assert all(a.end <= b.start for a, b in zip(schedule, schedule[1:]))
+
+
+# ── constraints at the end of a task ────────────────────────────────────────
+
+
+class _UntilConstraint(Constraint):
+    """Test-only constraint that holds until a given time and has to hold for the whole task."""
+
+    check_end: ClassVar[bool] = True
+    until: str
+
+    def to_astroplan(self):  # type: ignore[override]
+        raise NotImplementedError
+
+    async def __call__(self, time: Time, task: Task, data: DataProvider) -> bool:
+        return bool(time <= Time(self.until))
+
+
+class _StartOnlyUntilConstraint(_UntilConstraint):
+    check_end: ClassVar[bool] = False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "constraint_class,hours,expected",
+    [
+        (_UntilConstraint, 2, 1.0),  # holds at start and end
+        (_UntilConstraint, 0.5, 0.0),  # fails before the task ends
+        (_StartOnlyUntilConstraint, 0.5, 1.0),  # only the start counts
+    ],
+)
+async def test_constraint_at_end_of_task(constraint_class, hours, expected) -> None:
+    scheduler = OnDemandScheduler()
+    observer = Observer(location=EarthLocation.from_geodetic(lon=0 * u.deg, lat=0 * u.deg, height=0 * u.m))
+    start = Time("2026-12-21T12:00:00")
+    end = start + TimeDelta(1 * u.day)
+    until = (start + TimeDelta(hours * u.hour)).isot
+    task = Task(id=1, name="1", duration=3600, constraints=[constraint_class(until=until)])
+
+    merits = await scheduler.evaluate_constraints_and_merits([task], {}, start, end, DataProvider(observer))
+
+    assert merits == [expected]
+
+
+def test_constraints_checked_at_end() -> None:
+    assert {name for name in Constraint.list() if getattr(constraints, name).check_end} == {
+        "AirmassConstraint",
+        "MoonIlluminationConstraint",
+        "MoonSeparationConstraint",
+        "SolarElevationConstraint",
+    }

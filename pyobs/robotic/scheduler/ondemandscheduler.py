@@ -219,10 +219,12 @@ class OnDemandScheduler(TaskScheduler):
     async def evaluate_constraints(self, task: Task, start: Time, end: Time, data: DataProvider) -> bool:
         """Loops all constraints. If any evaluates to False, return False. Otherwise, return True.
 
+        All constraints are evaluated at the start time, those with check_end set also at the end time.
+
         Args:
             task: Task to evaluate.
-            start: Start time.
-            end: End time.
+            start: Start time of the task.
+            end: End time of the task.
             data: Data provider.
 
         Returns:
@@ -230,6 +232,8 @@ class OnDemandScheduler(TaskScheduler):
         """
         for constraint in self._global_constraints + task.constraints:
             if not await constraint(start, task, data):
+                return False
+            if constraint.check_end and not await constraint(end, task, data):
                 return False
         return True
 
@@ -275,16 +279,13 @@ class OnDemandScheduler(TaskScheduler):
                 merits.append(0.0)
                 continue
 
-            # evaluate constraints
-            if await self.evaluate_constraints(task, start, end, data):
+            # evaluate constraints, over the time the task itself would take
+            task_end = start + TimeDelta(
+                task.estimate_duration(time=start, instrument_capabilities=instrument_capabilities) * u.second
+            )
+            if await self.evaluate_constraints(task, start, task_end, data):
                 # now we can evaluate the merits
-                if (
-                    start
-                    + TimeDelta(
-                        task.estimate_duration(time=start, instrument_capabilities=instrument_capabilities) * u.second
-                    )
-                    > end
-                ):
+                if task_end > end:
                     # if task is too long for the given slot, we evaluate its merits to zero
                     merit = 0.0
 

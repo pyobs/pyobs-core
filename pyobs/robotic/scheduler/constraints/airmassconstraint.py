@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 class AirmassConstraint(Constraint):
     """Airmass constraint."""
 
+    check_end: ClassVar[bool] = True
     cost: float = 2.0
     target_dependent: bool = True
     max_airmass: float = Field(ge=1.0, le=9.9, default=1.3, json_schema_extra=stricter("lower"))

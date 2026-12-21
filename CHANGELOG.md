@@ -9,6 +9,11 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Changed
+
+- A weather-aware module whose `park()` keeps failing in bad weather logs one error, again when the error changes
+  and every 10 minutes, instead of a message and a traceback every 10 seconds. It keeps retrying as before.
+
 ## [2.51.1] - 2026-12-21
 
 ### Fixed

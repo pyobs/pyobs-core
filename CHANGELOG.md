@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries were converted from the former CHANGELOG.rst.
 
+## [Unreleased]
+
+### Added
+
+- `RotationState` has an optional `position`, the mechanical angle of the device. Older clients ignore it.
+
+### Changed
+
+- `IRotation` now defines the angle of `set_rotation()`: for a device that follows the field rotation while the
+  telescope tracks (a derotator), it is an offset on top of the tracked orientation, written to the FITS header as
+  `DEROTOFF`; otherwise it is the mechanical position.
+
 ## [2.47.0] - 2026-12-20
 
 ### Added

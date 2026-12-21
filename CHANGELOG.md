@@ -9,6 +9,8 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+## [2.51.1] - 2026-12-21
+
 ### Fixed
 
 - `SepSourceDetection` no longer drops sources that have masked pixels within their aperture. The

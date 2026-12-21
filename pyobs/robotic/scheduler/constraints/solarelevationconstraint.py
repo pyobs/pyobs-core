@@ -23,6 +23,7 @@ log = logging.getLogger(__name__)
 class SolarElevationConstraint(Constraint):
     """Solar elevation constraint."""
 
+    check_end: ClassVar[bool] = True
     min_elevation: float = Field(ge=-90, le=90, default=-90.0, json_schema_extra=stricter("higher"))
     max_elevation: float = Field(ge=-90, le=90, default=-18.0, json_schema_extra=stricter("lower"))
     req_token: ClassVar[str | None] = "SUNALT"

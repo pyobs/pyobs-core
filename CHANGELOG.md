@@ -9,6 +9,8 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+## [2.51.2] - 2026-12-22
+
 ### Changed
 
 - A weather-aware module whose `park()` keeps failing in bad weather logs one error, again when the error changes

@@ -17,6 +17,8 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ### Added
 
+- `Seeing` module also publishes `seeing` (equal to `fwhm_zenith`), the field that pyobs-weather's `Seeing` sensor
+  reads.
 - `ProjectedOffsets` has a new option `background_2d` (off by default). It removes a 2D background and only
   correlates pixels above 5 sigma. Without it, a bright sky (twilight with a vignetted field) can give false offsets
   of hundreds of pixels, which let auto-guiding drive the telescope off target.

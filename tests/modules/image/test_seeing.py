@@ -92,6 +92,7 @@ async def test_publishes_median_of_selected_stars() -> None:
     assert result["n_stars"] == 7
     assert result["fwhm"] == pytest.approx(FWHM * SCALE, rel=0.02)
     assert result["fwhm_zenith"] == pytest.approx(result["fwhm"] / 2.0**0.6)
+    assert result["seeing"] == result["fwhm_zenith"]
     assert result["hfd"] == pytest.approx(6.0 * SCALE)
     assert result["ellipticity"] == pytest.approx(ELLIPTICITY, abs=0.02)
     assert result["time"] == "2026-12-21T05:00:00"

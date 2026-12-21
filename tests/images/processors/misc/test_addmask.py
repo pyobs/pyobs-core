@@ -2,6 +2,7 @@ import logging
 
 import numpy as np
 import pytest
+from astropy.io import fits
 
 from pyobs.images import Image
 from pyobs.images.processors.misc import AddMask
@@ -63,3 +64,17 @@ async def test_call_invalid(caplog):
         await adder(image)
 
     assert caplog.records[0].message == "No mask found for binning of frame."
+
+
+@pytest.mark.parametrize("from_file", [False, True])
+def test_mask_is_boolean(tmp_path, from_file):
+    mask = np.array([[0, 1], [4, 0]], dtype=np.uint8)
+    value: np.ndarray | str = mask
+    if from_file:
+        value = str(tmp_path / "mask.fits")
+        fits.writeto(value, mask)
+
+    adder = AddMask({"camera": {"1x1": value}})
+
+    assert adder._masks["camera"]["1x1"].dtype == bool
+    np.testing.assert_array_equal(adder._masks["camera"]["1x1"], [[False, True], [True, False]])

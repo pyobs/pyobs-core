@@ -30,7 +30,9 @@ class _SourceCatalog:
         if "flag" not in self.sources:
             return
 
-        self.sources = self.sources[self.sources["flag"] < 8]
+        # SEP_APER_HASMASKED (32) only says that an aperture contains some masked pixels, which is no reason
+        # to drop a source. It stays set in the flag column.
+        self.sources = self.sources[(self.sources["flag"] & ~32) < 8]
 
     def wrap_rotation_angle_at_ninty_deg(self) -> None:
         if "theta" not in self.sources:

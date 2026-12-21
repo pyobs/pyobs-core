@@ -9,6 +9,12 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Fixed
+
+- `SepSourceDetection` no longer drops sources that have masked pixels within their aperture. The
+  catalog has a new `flag` column with the SEP flags, where 32 marks such a source.
+- `AddMask` converts masks to boolean. Integer masks read from FITS files crashed `PhotUtilsPhotometry`.
+
 ## [2.51.0] - 2026-12-21
 
 ### Added

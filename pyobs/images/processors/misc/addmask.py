@@ -78,8 +78,8 @@ class AddMask(ImageProcessor):
     - Ensure mask arrays have the same shape as the image data for the selected
       instrument and binning. If your images are color/multi-plane, provide masks
       matching the plane used downstream, or adapt prior processing accordingly.
-    - Mask dtype can be boolean or numeric; downstream code typically treats non-zero
-      values as masked. Use boolean masks for clarity.
+    - Mask dtype can be boolean or numeric. It is converted to boolean, so every non-zero
+      value is masked.
     - The binning key must match the exact ``"%dx%d"`` format built from ``XBINNING``
       and ``YBINNING`` in the image header.
     - Loaded FITS masks use the primary data returned by ``fits.getdata``; if your
@@ -108,9 +108,10 @@ class AddMask(ImageProcessor):
     def _build_binning_dictionary(self, instrument: str, masks: dict[str, npt.NDArray[np.floating[Any]] | str]) -> None:
         for binning, mask in masks.items():
             if isinstance(mask, np.ndarray):
-                self._masks[instrument][binning] = mask
+                self._masks[instrument][binning] = mask.astype(bool)
             elif isinstance(mask, str):
-                self._masks[instrument][binning] = fits.getdata(mask)
+                # FITS has no boolean type, but e.g. photutils needs one
+                self._masks[instrument][binning] = np.asarray(fits.getdata(mask)).astype(bool)
             else:
                 raise ValueError("Unknown mask format.")
 

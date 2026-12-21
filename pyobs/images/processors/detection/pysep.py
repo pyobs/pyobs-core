@@ -135,6 +135,7 @@ class SepSourceDetection(SourceDetection):
         "fluxrad75",
         "xwin",
         "ywin",
+        "flag",
     ]
 
     def __init__(

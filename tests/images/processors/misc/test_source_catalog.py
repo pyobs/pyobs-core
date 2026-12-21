@@ -48,3 +48,11 @@ def test_rotation_angle_to_degree():
     catalog.rotation_angle_to_degree()
 
     numpy.testing.assert_array_equal(catalog.sources["theta"], [180, 0])
+
+
+def test_filter_detection_flag_keeps_masked_pixels():
+    # 32 is SEP_APER_HASMASKED, 64 SEP_APER_ALLMASKED, 8 is SEP_OBJ_SINGU
+    catalog = _SourceCatalog(pd.DataFrame({"flag": [0, 32, 33, 40, 64, 96]}))
+    catalog.filter_detection_flag()
+
+    numpy.testing.assert_array_equal(catalog.sources["flag"], [0, 32, 33])

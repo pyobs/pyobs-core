@@ -70,6 +70,7 @@ async def test_full(gaussian_sources_image):
         "fluxrad75",
         "xwin",
         "ywin",
+        "flag",
     ]
 
 

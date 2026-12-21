@@ -9,6 +9,12 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Changed
+- `Seeing` module: can run a `pipeline` (e.g. source detection) on images, only uses object frames, fits Moffat profiles to the
+  brightest unflagged and unsaturated stars, and needs `min_stars` of them. It now publishes `fwhm`, `fwhm_zenith`, `hfd`,
+  `ellipticity`, `elongation_angle`, `n_stars`, `airmass`, `filter`, `exptime` and `focus`, with DATE-OBS as `time`.
+  The field `seeing` and the option `correct_for_airmass` are gone (breaking).
+
 ### Added
 
 - `ProjectedOffsets` has a new option `background_2d` (off by default). It removes a 2D background and only

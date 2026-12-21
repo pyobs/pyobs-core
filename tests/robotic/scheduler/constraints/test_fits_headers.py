@@ -15,6 +15,7 @@ from pyobs.robotic.scheduler.constraints import (
     MoonIlluminationConstraint,
     MoonSeparationConstraint,
     SolarElevationConstraint,
+    SunEventConstraint,
     TimeConstraint,
 )
 from pyobs.robotic.scheduler.constraints.constraint import Constraint
@@ -79,6 +80,15 @@ def test_time_window_as_utc_iso_strings() -> None:
     }
 
 
+def test_sun_event() -> None:
+    constraint = SunEventConstraint(event="sunset", start=-2.0, end=-1.75)
+    assert values(constraint.get_fits_headers(1)) == {
+        "HIERARCH REQ SUNEVENT EVENT": "sunset",
+        "HIERARCH REQ SUNEVENT START": -2.0,
+        "HIERARCH REQ SUNEVENT END": -1.75,
+    }
+
+
 def test_later_constraint_of_a_type_gets_a_number_on_the_type_token() -> None:
     assert set(SolarElevationConstraint().get_fits_headers(2)) == {
         "HIERARCH REQ SUNALT2 MAX",
@@ -124,6 +134,7 @@ def test_every_card_fits_into_80_characters(index: int) -> None:
         MoonIlluminationConstraint(max_phase=0.123456789),
         SolarElevationConstraint(min_elevation=-89.999999, max_elevation=-17.999999),
         TimeConstraint(start=far, end=far + 1.0 * u.day),
+        SunEventConstraint(event="sunrise", start=-11.123456789, end=-10.123456789),
     ]
     headers = {}
     for constraint in constraints:

@@ -3,6 +3,7 @@ from typing import Any, cast
 
 import numpy as np
 import numpy.typing as npt
+from scipy import ndimage
 from scipy.interpolate import UnivariateSpline
 from scipy.optimize import fmin
 
@@ -28,6 +29,7 @@ class ProjectedOffsets(Offsets):
     PixelOffsets(dx, dy) in the image metadata. Pixel data and FITS headers are not
     modified.
 
+    :param background_2d: Remove the sky in 2D and only correlate significant pixels. Off by default.
     :param kwargs: Additional keyword arguments forwarded to
                    :class:`pyobs.images.processors.offsets.Offsets`.
 
@@ -64,6 +66,12 @@ class ProjectedOffsets(Offsets):
         - Fits a spline (UnivariateSpline) through these bin medians and subtracts
           the fitted continuum from the projection.
 
+    - With background_2d=True, this is used instead, for bright or structured skies (e.g. twilight):
+
+      - Estimates a smooth 2D background with a median filter (32 px boxes, on every 2nd pixel) and subtracts it.
+      - Sets all pixels below 5 sigma of the noise to zero, so that only stars remain.
+      - Collapses the image by summing rows and columns.
+
     Projected Offsets input/output
     ------------------------------
     - Input: :class:`pyobs.images.Image` with 2D pixel data; optional TRIMSEC header
@@ -78,6 +86,7 @@ class ProjectedOffsets(Offsets):
     .. code-block:: yaml
 
        class: pyobs.images.processors.offsets.ProjectedOffsets
+       background_2d: false
 
     Notes
     -----
@@ -87,17 +96,17 @@ class ProjectedOffsets(Offsets):
     - The Gaussian fit is performed around the cross-correlation peak within a window
       of width fit_width=10 by default; failed fits or peaks outside the window result
       in no offset update.
-    - Sky subtraction parameters (frac=0.15, sbin=10) are fixed in this implementation;
-      adjust the code if your background structure requires different settings.
+    - The parameters of both sky subtractions are fixed in this implementation.
     - Call reset() to clear the stored reference projections and reinitialize on the
       next image.
     """
 
     __module__ = "pyobs.images.processors.offsets"
 
-    def __init__(self, **kwargs: Any):
+    def __init__(self, background_2d: bool = False, **kwargs: Any):
         """Initializes a new auto guiding system."""
         Offsets.__init__(self, **kwargs)
+        self._background_2d = background_2d
 
         # init
         self._ref_image: tuple[npt.NDArray[np.floating[Any]], npt.NDArray[np.floating[Any]]] | None = None
@@ -142,8 +151,8 @@ class ProjectedOffsets(Offsets):
     def _reference_initialized(self) -> bool:
         return self._ref_image is not None
 
-    @staticmethod
     def _process(
+        self,
         image: Image,
     ) -> tuple[npt.NDArray[np.floating[Any]], npt.NDArray[np.floating[Any]]]:
         """Project image along x and y axes and return results.
@@ -158,12 +167,17 @@ class ProjectedOffsets(Offsets):
         # trim to trimsec, if set
         data = fitssec(image)
 
+        # remove sky and noise in 2D, then collapse
+        if self._background_2d:
+            stars = self._remove_background(data)
+            return np.sum(stars, 0), np.sum(stars, 1)
+
         # collapse
         sum_x = np.nansum(data, 0)
         sum_y = np.nansum(data, 1)
 
         # sky subtraction
-        return ProjectedOffsets._subtract_sky(sum_x), ProjectedOffsets._subtract_sky(sum_y)
+        return self._subtract_sky(sum_x), self._subtract_sky(sum_y)
 
     @staticmethod
     def _subtract_sky(
@@ -197,6 +211,47 @@ class ProjectedOffsets(Offsets):
         return cast(npt.NDArray[np.floating[Any]], data - cont)
 
     @staticmethod
+    def _remove_background(
+        data: npt.NDArray[np.floating[Any]], box_size: int = 32, step: int = 2, threshold: float = 5.0
+    ) -> npt.NDArray[np.floating[Any]]:
+        """
+        Remove the sky background and keep only pixels significantly above the noise.
+
+        A bright or structured sky (twilight, vignetting, steps between amplifiers) is fixed to the detector,
+        so anything left of it pulls the correlation towards a wrong shift.
+
+        Args:
+            data: 2D image data.
+            box_size: Size of the median box for the background in pixels.
+            step: Only every step-th pixel is used for the background, for speed.
+            threshold: Keep pixels above this many sigmas of the noise.
+
+        Returns:
+            Background subtracted image with all pixels below the threshold set to zero.
+        """
+
+        # replace NaNs, so that they don't spread
+        finite = np.isfinite(data)
+        if not finite.all():
+            data = np.where(finite, data, np.median(data[finite]))
+
+        # smooth background from a median filter on a sub-sampled image, scaled up to full size again
+        small = data[::step, ::step]
+        # filtering rows and columns one after the other is much faster than a 2D median filter
+        size = max(box_size // step, 1)
+        background = ndimage.median_filter(ndimage.median_filter(small, size=(1, size)), size=(size, 1))
+        # pixel i of the full image is at i/step in the sub-sampled one, any offset leaves residuals at edges
+        background = ndimage.affine_transform(
+            background, (1 / step, 1 / step), output_shape=data.shape, order=1, mode="nearest"
+        )
+
+        # subtract it and clip the noise, estimated from the median absolute deviation
+        residual = data - background
+        sample = residual[::step, ::step]
+        sigma = 1.4826 * np.median(np.abs(sample - np.median(sample)))
+        return np.where(residual > threshold * sigma, residual, 0.0)
+
+    @staticmethod
     def _calc_1d_offset(
         data1: npt.NDArray[np.floating[Any]], data2: npt.NDArray[np.floating[Any]], fit_width: int = 10
     ) -> float | None:
@@ -205,6 +260,9 @@ class ProjectedOffsets(Offsets):
 
         # find index of maximum
         i_max = np.argmax(corr)
+        if corr[i_max] <= 0:
+            # no signal in at least one of the two profiles, e.g. no stars due to clouds
+            return None
         centre = i_max - data1.size + 1
 
         # cut window

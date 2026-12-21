@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import warnings
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -340,13 +341,17 @@ class PushNotifier(Module, IPushNotifications):
             dead: list[str] = []
             for token in tokens:
                 try:
-                    messaging.send(
-                        messaging.Message(
+                    # firebase-admin deprecates token= in favour of fid=, but our devices register
+                    # FCM registration tokens, not installation IDs, so keep token= for now (#1238)
+                    with warnings.catch_warnings():
+                        warnings.filterwarnings(
+                            "ignore", message=r"Message\.token is deprecated", category=DeprecationWarning
+                        )
+                        message = messaging.Message(
                             notification=messaging.Notification(title=alert.title, body=alert.body),
                             token=token,
-                        ),
-                        app=self._fcm_app,
-                    )
+                        )
+                    messaging.send(message, app=self._fcm_app)
                 except NotFoundError:
                     # covers messaging.UnregisteredError (a NotFoundError subclass): FCM reports
                     # the token as unregistered, so drop it instead of retrying it forever

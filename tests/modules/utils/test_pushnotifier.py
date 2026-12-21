@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import sys
+import warnings
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -449,6 +451,28 @@ async def test_send_to_all_devices_only_targets_android(mocker) -> None:
     await pn._send_to_all_devices(_Alert(PushNotificationType.LOG_ERROR, "t", "b"))
 
     assert sent_tokens == ["android-token"]
+
+
+@pytest.mark.asyncio
+async def test_send_to_all_devices_hides_token_deprecation_warning(mocker) -> None:
+    pn = make_pushnotifier()
+    pn._fcm_app = MagicMock()
+    pn._devices = {"tim": {"devices": [{"token": "android-token", "platform": "android"}]}}
+    sent_tokens = patch_messaging(mocker)
+
+    # emulate firebase-admin >= 7.7, which warns when Message is built with token=
+    def fake_message(notification: object, token: str) -> MagicMock:
+        warnings.warn("Message.token is deprecated. Use Message.fid instead.", DeprecationWarning, stacklevel=2)
+        return MagicMock(token=token)
+
+    sys.modules["firebase_admin.messaging"].Message = MagicMock(side_effect=fake_message)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        await pn._send_to_all_devices(_Alert(PushNotificationType.LOG_ERROR, "t", "b"))
+
+    assert sent_tokens == ["android-token"]
+    assert not [w for w in caught if issubclass(w.category, DeprecationWarning)]
 
 
 @pytest.mark.asyncio

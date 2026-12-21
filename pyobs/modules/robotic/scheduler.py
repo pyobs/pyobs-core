@@ -149,6 +149,10 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
         self._last_reschedule: Time | None = None
         self._last_skip_reschedule: Time | None = None
 
+        # obsnum of the run that just finished: the observation archive's cache can still show it as
+        # in progress (with its ETA as end) for a few seconds after the TaskFinishedEvent
+        self._finished_obsnum: str | None = None
+
         # ID of currently running task, and current (or last if finished) block
         self._current_task_id = None
         self._last_task_id = None
@@ -319,6 +323,13 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
                     # after it. An end in the past means a stale or overrun observation: ignore it, never
                     # plan before now + safety_time.
                     running_obs = await self._schedule.get_current_observation(self._task_archive)
+                    if (
+                        running_obs is not None
+                        and self._finished_obsnum is not None
+                        and running_obs.obsnum == self._finished_obsnum
+                    ):
+                        log.info("Observation %s has already finished, ignoring it.", running_obs.obsnum)
+                        running_obs = None
                     if running_obs is not None and running_obs.end > start:
                         log.info("Observation is running until %s, scheduling after it.", running_obs.end.isot)
                         start = Time(running_obs.end)
@@ -456,6 +467,7 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
         # store it
         self._current_task_id = event.id
         self._last_task_id = event.id
+        self._finished_obsnum = None
 
         # trigger?
         if self._trigger_on_task_started:
@@ -478,6 +490,7 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
 
         # reset current task
         self._current_task_id = None
+        self._finished_obsnum = event.obsnum
 
         # trigger?
         if self._trigger_on_task_finished:

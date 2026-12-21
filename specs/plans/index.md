@@ -450,5 +450,5 @@ Implementation plans, checklist-style. Newest at the bottom.
   on archive frames; invalid frames are hidden from the list API by default, so old clients skip them too.
   **phase 1 implemented** (Repos: pyobs-archive, pyobs-core, pyobs-pipeline)
 - [2026-12-21-derotator-irotation.md](2026-12-21-derotator-irotation.md): `IRotation` semantics and
-  `RotationState.position`, `BrotAltAzDerotatorTelescope`, Gemini fixes. **proposed** (Repos: pyobs-core,
+  `RotationState.position`, `BrotAltAzDerotatorTelescope`, Gemini fixes. **implemented, MONET configs and on-sky check open** (Repos: pyobs-core,
   pyobs-brot, pyobs-gemini)

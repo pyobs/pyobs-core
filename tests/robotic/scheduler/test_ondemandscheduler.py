@@ -416,3 +416,37 @@ async def test_find_next_best_task_without_tasks() -> None:
 
     assert best is None
     assert merit == 0.0
+
+
+@pytest.mark.asyncio
+async def test_task_without_merits_respects_interval_end() -> None:
+    scheduler = OnDemandScheduler()
+    observer = Observer(
+        location=EarthLocation.from_geodetic(lon=20.8108 * u.deg, lat=-32.3758 * u.deg, height=1798 * u.m)
+    )
+    data = DataProvider(observer)
+    start = Time("2025-11-01 00:00:00")
+    end = start + TimeDelta(3600 * u.second)
+    window_start = start + TimeDelta(800 * u.second)
+    window_end = start + TimeDelta(1100 * u.second)
+
+    # task 1 has no merits, task 2 beats it inside its time window. Task 1 must neither overlap task 2
+    # (via the gap-filling before it) nor run past the end of the interval
+    tasks: list[Task] = [
+        Task(id=1, name="1", duration=1800, merits=[]),
+        Task(
+            id=2,
+            name="2",
+            duration=120,
+            merits=[ConstantMerit(merit=10), TimeWindowMerit(windows=[TimeWindow(start=window_start, end=window_end)])],
+        ),
+    ]
+
+    schedule = sorted(
+        [o async for o in scheduler.schedule_in_interval(tasks, {}, start, end, data)], key=lambda o: o.start
+    )
+
+    assert schedule[0].task.id == 2
+    assert [o.task.id for o in schedule].count(1) == 1
+    assert all(o.end <= end for o in schedule)
+    assert all(a.end <= b.start for a, b in zip(schedule, schedule[1:]))

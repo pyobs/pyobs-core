@@ -9,6 +9,19 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+## [2.48.1] - 2026-12-21
+
+### Fixed
+
+- Mastermind computes a task's ETA with `estimate_duration()`, like the scheduler, instead of the task's `duration`.
+  The running observation no longer covers the following ones in the schedule.
+- After a task finished, the scheduler could still see its observation as running and plan after its ETA. It now
+  ignores the observation of the run that just finished (matched by `obsnum`).
+- `OnDemandScheduler` scheduled tasks without merits even if they did not fit the interval, so they could overlap
+  the next task or run past the end.
+
+## [2.48.0] - 2026-12-21
+
 ### Added
 
 - `RotationState` has an optional `position`, the mechanical angle of the device. Older clients ignore it.

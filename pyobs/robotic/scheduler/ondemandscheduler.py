@@ -278,11 +278,7 @@ class OnDemandScheduler(TaskScheduler):
             # evaluate constraints
             if await self.evaluate_constraints(task, start, end, data):
                 # now we can evaluate the merits
-                if len(task.merits) == 0:
-                    # no merits? evaluate to 1
-                    merit = 1.0
-
-                elif (
+                if (
                     start
                     + TimeDelta(
                         task.estimate_duration(time=start, instrument_capabilities=instrument_capabilities) * u.second
@@ -291,6 +287,10 @@ class OnDemandScheduler(TaskScheduler):
                 ):
                     # if task is too long for the given slot, we evaluate its merits to zero
                     merit = 0.0
+
+                elif len(task.merits) == 0:
+                    # no merits? evaluate to 1
+                    merit = 1.0
 
                 else:
                     merit = await self.evaluate_merits(task, start, end, data)

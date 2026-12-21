@@ -9,6 +9,12 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Added
+
+- `SunEventConstraint`: a task may only start within a time window relative to the nearest sunset or sunrise, e.g. 2 to
+  1.75 hours before sunset. Only the start of the task is checked. Meant for calibrations, which should not use
+  `SolarElevationConstraint` for timing, since that is checked at the end of a task, too.
+
 ## [2.50.2] - 2026-12-21
 
 ### Fixed

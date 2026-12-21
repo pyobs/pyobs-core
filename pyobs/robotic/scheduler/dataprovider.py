@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import datetime
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cache
 
 import astropy.coordinates
+import astropy.units as u
 from astroplan import Observer
 from astropy.coordinates import SkyCoord
+from astropy.time import TimeDelta
 
 from pyobs.robotic.scheduler.observationarchiveevolution import (
     ObservationArchiveEvolution,
@@ -14,6 +17,20 @@ from pyobs.robotic.scheduler.observationarchiveevolution import (
 from pyobs.utils.time import Time
 
 from .observingperiod import ObservingMode
+
+
+def nearest_event(event_func: Callable[..., Time], time: Time) -> Time | None:
+    """Returns the event within 12 hours of the given time, or None if there is none (polar day/night).
+
+    Not using astroplan's which="nearest", since that finds nothing close to the event itself, where the previous or
+    next event can be just outside the 24 hours it searches.
+
+    Args:
+        event_func: Method of an astroplan observer, e.g. `observer.sun_set_time`.
+        time: Time to find nearest event for.
+    """
+    event = event_func(time - TimeDelta(12 * u.hour), which="next")
+    return None if event.mask.any() else Time(event.unmasked)
 
 
 @dataclass
@@ -59,6 +76,16 @@ class DataProvider:
 
         # get last sunset
         return Time(self.observer.sun_rise_time(time, which="previous"))
+
+    @cache
+    def nearest_sunset(self, time: Time) -> Time | None:
+        """Returns the time of the nearest sunset, before or after the given time, or None if there is none."""
+        return nearest_event(self.observer.sun_set_time, time)
+
+    @cache
+    def nearest_sunrise(self, time: Time) -> Time | None:
+        """Returns the time of the nearest sunrise, before or after the given time, or None if there is none."""
+        return nearest_event(self.observer.sun_rise_time, time)
 
     @cache
     def night(self, time: Time) -> datetime.date:

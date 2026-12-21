@@ -97,6 +97,8 @@ Card                                        Value
 ``HIERARCH REQ MOONFRAC MAX``               Maximum Moon illumination, 0 to 1 (``MoonIlluminationConstraint``)
 ``HIERARCH REQ SUNALT MIN`` / ``MAX``       Solar elevation limits in degrees (``SolarElevationConstraint``)
 ``HIERARCH REQ TIME START`` / ``END``       Time window in UTC (``TimeConstraint``)
+``HIERARCH REQ SUNEVENT EVENT``             ``sunset`` or ``sunrise`` (``SunEventConstraint``)
+``HIERARCH REQ SUNEVENT START`` / ``END``   Time window in hours relative to that event
 ==========================================  ==========================================================
 
 ``REQ MERIT`` is the value the scheduler ranked the slot by when it planned it: the merit of the task times

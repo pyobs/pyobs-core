@@ -170,6 +170,10 @@ and implement ``__call__`` and ``to_astroplan``::
    :members:
    :show-inheritance:
 
+.. autoclass:: pyobs.robotic.scheduler.constraints.SunEventConstraint
+   :members:
+   :show-inheritance:
+
 .. autoclass:: pyobs.robotic.scheduler.constraints.TimeConstraint
    :members:
    :show-inheritance:

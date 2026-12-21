@@ -1,6 +1,7 @@
 # Derotators via `IRotation`
 
-Status: proposed (2026-12-21). Plan:
+Status: implemented (2026-12-21): pyobs-core 2.48.0, pyobs-brot #135 and pyobs-gemini #59 released
+in 2.12.0 and 2.0.4. Open: MONET/N and MONET/S configs, on-sky check, Gemini `DEROTOFF`. Plan:
 [`2026-12-21-derotator-irotation.md`](../plans/2026-12-21-derotator-irotation.md).
 
 Repos: pyobs-core (`IRotation`, `RotationState`), pyobs-brot (`BrotAltAzDerotatorTelescope`),
@@ -49,7 +50,7 @@ Wire compatibility: `_xml_to_dataclass` (`pyobs/comm/xmpp/serializer.py:315`) on
 fields of the local dataclass, so older clients ignore `position`. `None` is sent as `<nil/>`, and a
 payload from an older module without the element decodes to `None`.
 
-The FITS header of a tracking device writes the offset as `DEROTOFF`; `FitsHeaderMixin`
+The FITS header of a tracking device writes the offset as `DEROTOFF`; `ImageFitsHeaderMixin`
 (`pyobs/mixins/fitsheader.py:468`) already computes `POSANG = rotation - DEROTOFF` from it, so the
 WCS follows without changes in core.
 
@@ -63,9 +64,11 @@ pyobs finds a module's interfaces with `isinstance` (`Module._get_interfaces_and
 "has a derotator" has to be a class, not a config flag:
 
 ```python
-class BrotDerotatorMixin(IRotation): ...
-class BrotAltAzDerotatorTelescope(BrotAltAzTelescope, BrotDerotatorMixin): ...
+class BrotAltAzDerotatorTelescope(BrotAltAzTelescope, IRotation): ...
 ```
+
+A plain subclass, not a mixin as first planned: only one class needs it, and a mixin would have needed
+care with the method resolution order for the FITS headers.
 
 - `set_rotation(angle)` calls `brot.telescope.set_offset_derot(angle)`.
 - **Waiting:** while tracking, the PLC holds a new offset until the derotator has locked on the
@@ -78,16 +81,20 @@ class BrotAltAzDerotatorTelescope(BrotAltAzTelescope, BrotDerotatorMixin): ...
 - `RotationState(rotation=DEROT.OFFSET, position=DEROT.CURRPOS)`, published from `_update()`.
 - `stop_motion(device="IRotation")` does nothing. The derotator follows the mount; stopping the
   telescope stops it. Documented in the method.
-- `DEROTOFF` and `TEL-DERO` move from `BrotBaseTelescope.get_fits_header_before` into the mixin,
+- `DEROTOFF` and `TEL-DERO` move from `BrotBaseTelescope.get_fits_header_before` into the new class,
   so telescopes without a derotator stop writing pybrotlib's 0.0 defaults.
-- `motion_status_interfaces` gets `IRotation`, with the telescope's motion status.
+- `IRotation` has its own motion status: `MOTION_STATUS_INTERFACES` is a class attribute of
+  `BrotBaseTelescope`, extended by the subclass. SLEWING while `set_rotation()` waits, otherwise the
+  telescope's status.
 
-Fleet configs for MONET/N and MONET/S switch to `class: pyobs_brot.BrotAltAzDerotatorTelescope`.
+Fleet configs for MONET/N and MONET/S switch to
+`class: pyobs_brot.brottelescope.BrotAltAzDerotatorTelescope` (like `BrotAltAzTelescope`, it isn't
+exported from the package root).
 
 **Rejected: a `derotator: bool` config flag.** The class would still be an `IRotation` and
 advertise it everywhere; hiding it needs a new core mechanism. **Rejected: detecting it from the
 telemetry.** Interfaces are fixed at construction, before MQTT connects. **Deferred: composition**
-(#1228); with one optional capability the mixin costs one class.
+(#1228); with one optional capability it costs one class.
 
 ### 3. Gemini (pyobs-gemini)
 
@@ -97,10 +104,11 @@ Bring `pyobs_gemini/gemini.py` in line with the definition above:
   (the tracker applies it within a second) instead of commanding an absolute angle that the
   tracker overwrites. Not tracking: absolute, as today.
 - Fix `_rotation_tracker_func`: it compares `pa` against `self.rotation` without the offset, so
-  with `rotation_offset != 0` (and `_rotation_accur` = 0.0) it re-sends the rotation every second.
+  with a `rotation_offset` larger than the driver's rotation accuracy it re-sends the rotation every
+  second.
   Compare against `pa + self._rotation_offset`.
 - State: `RotationState(rotation=<offset while tracking, else position>, position=self.rotation)`.
-- FITS: write `DEROTOFF` while tracking so the core WCS uses it. **Unverified:** whether Gemini's
+- FITS: write `DEROTOFF` while tracking so the core WCS uses it. **Not done yet. Unverified:** whether Gemini's
   angle has the same sign convention as BROT's offset; check on hardware before relying on the WCS.
 
 ## Known limitations

@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 class MoonSeparationConstraint(Constraint):
     """Moon separation constraint."""
 
+    check_end: ClassVar[bool] = True
     cost: float = 3.0
     target_dependent: bool = True
     min_distance: float = Field(ge=0.0, le=180.0, default=30.0, json_schema_extra=stricter("higher"))

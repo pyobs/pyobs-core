@@ -9,6 +9,20 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Added
+
+- `ProjectedOffsets` has a new option `background_2d` (off by default). It removes a 2D background and only
+  correlates pixels above 5 sigma. Without it, a bright sky (twilight with a vignetted field) can give false offsets
+  of hundreds of pixels, which let auto-guiding drive the telescope off target.
+
+### Changed
+
+- `ProjectedOffsets` reports no offset if the correlation has no positive peak.
+- `OnDemandScheduler` checks the solar elevation, airmass, moon illumination and moon separation constraints at the
+  estimated end of a task, too, not only at its start. A task that would run into twilight is not scheduled anymore.
+  Constraints set this with the new class attribute `check_end`; `TimeConstraint` and `TimeOfDayConstraint` are still
+  checked at the start only.
+
 ## [2.48.1] - 2026-12-21
 
 ### Fixed

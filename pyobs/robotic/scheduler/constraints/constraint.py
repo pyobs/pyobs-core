@@ -34,6 +34,10 @@ class Constraint(PolymorphicBaseModel, metaclass=ABCMeta):
     cost: float = 1.0  # change in derived classes if needed
     target_dependent: bool = False  # change in derived classes if needed
 
+    check_end: ClassVar[bool] = False
+    """Whether the constraint has to hold at the end of a task, too, and not only at its start. True for observing
+    conditions, False for constraints on when a task may start."""
+
     @classmethod
     def stricter_fields(cls) -> dict[str, Literal["lower", "higher"]]:
         """Fields marked with `stricter()`, mapped to the direction that makes the constraint stricter."""

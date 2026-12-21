@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Any
 
 from pyobs.events import BadWeatherEvent, Event, GoodWeatherEvent
@@ -9,8 +10,12 @@ from pyobs.interfaces import IMotion, IWeather
 from pyobs.mixins import MotionStatusMixin
 from pyobs.modules import Module
 from pyobs.utils.enums import MotionStatus
+from pyobs.utils.exceptions import PyobsError
 
 log = logging.getLogger(__name__)
+
+# how often a park() that keeps failing with the same error is logged again, in seconds
+PARK_FAILURE_REMINDER = 600.0
 
 
 class WeatherAwareMixin:
@@ -27,6 +32,8 @@ class WeatherAwareMixin:
         self.__weatheraware_lock = asyncio.Lock()
         self.__weather_check_failures = 0
         self.__bad_weather_reason = "weather is bad"
+        self.__park_failure: str | None = None
+        self.__park_failure_logged = 0.0
         this = self
         if isinstance(self, Module):
             if weather is not None:
@@ -90,11 +97,41 @@ class WeatherAwareMixin:
                     if not self.__weatheraware_is_error_state:
                         log.error("Telescope is in error mode, cannot park.")
                 else:
-                    log.info("Shutting down: %s.", reason)
-                    await msi.park()
+                    # park() is retried every few seconds, so don't announce each attempt after a failed one
+                    if self.__park_failure is None:
+                        log.info("Shutting down: %s.", reason)
+                    try:
+                        await msi.park()
+                    except Exception as e:
+                        self.__log_park_failure(e)
+                    else:
+                        if self.__park_failure is not None:
+                            log.info("Parked after earlier failures.")
+                            self.__park_failure = None
+            elif motion_status == MotionStatus.PARKED:
+                # parked by other means
+                self.__park_failure = None
 
             # save error state
             self.__weatheraware_is_error_state = is_error_state
+
+    def __log_park_failure(self, error: Exception) -> None:
+        """Log a failed park(), but only if the error is new or was last logged PARK_FAILURE_REMINDER ago.
+
+        Args:
+            error: What park() raised.
+        """
+        message = f"{type(error).__name__}: {error}"
+        now = time.monotonic()
+        if message == self.__park_failure and now - self.__park_failure_logged < PARK_FAILURE_REMINDER:
+            return
+
+        # a traceback only helps for errors that aren't ours
+        log.error(
+            "Could not park in bad weather, will keep trying: %s", error, exc_info=not isinstance(error, PyobsError)
+        )
+        self.__park_failure = message
+        self.__park_failure_logged = now
 
     async def _on_good_weather(self, event: Event, sender: str) -> bool:
         """Change status of weather.
@@ -143,6 +180,9 @@ class WeatherAwareMixin:
                             this.__weather_check_failures = 0
                             this.__is_weather_good = weather_state.good
                             this.__bad_weather_reason = "weather is bad"
+                            if weather_state.good:
+                                # next bad weather is a new story, log it in full
+                                this.__park_failure = None
 
                     except Exception as e:
                         this.__count_failed_check(f"weather module not reachable ({type(e).__name__}: {e})")

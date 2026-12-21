@@ -167,3 +167,41 @@ async def test_set_bad_weather_does_not_retry_park_while_in_error_state() -> Non
     await set_bad_weather()
 
     roof.park.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_failing_park_is_retried_but_logged_once(caplog: pytest.LogCaptureFixture) -> None:
+    roof = DummyRoof(weather="weatherstation")
+    roof.park = AsyncMock(side_effect=ParkError("Cabinet key is on Local."))  # type: ignore[method-assign]
+    set_bad_weather = getattr(roof, "_WeatherAwareMixin__set_bad_weather")
+
+    with caplog.at_level(logging.INFO, logger="pyobs.mixins.weatheraware"):
+        for _ in range(3):
+            await set_bad_weather()
+
+    assert roof.park.call_count == 3
+    messages = [r.getMessage() for r in caplog.records]
+    assert sum("Shutting down" in m for m in messages) == 1
+    assert sum("Could not park" in m for m in messages) == 1
+
+
+@pytest.mark.asyncio
+async def test_failing_park_is_logged_again_on_new_error_and_after_reminder_time(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    roof = DummyRoof(weather="weatherstation")
+    roof.park = AsyncMock(  # type: ignore[method-assign]
+        side_effect=[ParkError("one"), ParkError("two"), ParkError("two"), None]
+    )
+    set_bad_weather = getattr(roof, "_WeatherAwareMixin__set_bad_weather")
+
+    with caplog.at_level(logging.INFO, logger="pyobs.mixins.weatheraware"):
+        await set_bad_weather()
+        await set_bad_weather()
+        with patch("pyobs.mixins.weatheraware.PARK_FAILURE_REMINDER", 0.0):
+            await set_bad_weather()
+        await set_bad_weather()
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert sum("Could not park" in m for m in messages) == 3
+    assert "Parked after earlier failures." in messages

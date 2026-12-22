@@ -4,6 +4,7 @@ never on every check while a stall persists."""
 from __future__ import annotations
 
 import asyncio
+import time
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -60,3 +61,36 @@ async def test_recovery_after_stall_logs_total_duration(mocker) -> None:
     assert "stalled" in warning.call_args_list[0][0][0]
     assert "recovered" in warning.call_args_list[1][0][0]
     assert warning.call_args_list[1][0][1] == pytest.approx(3.0)
+
+
+def _block_the_loop() -> None:
+    time.sleep(1.0)
+
+
+@pytest.mark.asyncio
+async def test_trace_stalls_logs_blocking_stack_once(mocker) -> None:
+    m = Module(trace_stalls=True)
+    warning = mocker.patch("pyobs.modules.module.log.warning")
+    task = asyncio.create_task(m._trace_event_loop_stalls())
+    await asyncio.sleep(0.3)
+    warning.assert_not_called()
+
+    _block_the_loop()
+    await asyncio.sleep(0.3)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert warning.call_count == 1
+    stacks = warning.call_args[0][2]
+    assert "(event loop)" in stacks
+    assert "_block_the_loop" in stacks
+    assert warning.call_args[1]["extra"] == {"pyobs_no_forward": True}
+
+
+def test_trace_stalls_is_off_by_default() -> None:
+    def names(m: Module) -> list[str]:
+        return [task._func.__name__ for task, _ in m._background_tasks]
+
+    assert "_trace_event_loop_stalls" not in names(Module())
+    assert "_trace_event_loop_stalls" in names(Module(trace_stalls=True))

@@ -10,12 +10,14 @@ from pyobs.interfaces import IMotion, IWeather
 from pyobs.mixins import MotionStatusMixin
 from pyobs.modules import Module
 from pyobs.utils.enums import MotionStatus
-from pyobs.utils.exceptions import PyobsError
+from pyobs.utils.exceptions import ParkError, PyobsError
 
 log = logging.getLogger(__name__)
 
 # how often a park() that keeps failing with the same error is logged again, in seconds
 PARK_FAILURE_REMINDER = 600.0
+# seconds after which a park() in bad weather is given up and tried again
+PARK_TIMEOUT = 600.0
 
 
 class WeatherAwareMixin:
@@ -34,6 +36,7 @@ class WeatherAwareMixin:
         self.__bad_weather_reason = "weather is bad"
         self.__park_failure: str | None = None
         self.__park_failure_logged = 0.0
+        self.__park_timed_out = False
         this = self
         if isinstance(self, Module):
             if weather is not None:
@@ -88,8 +91,9 @@ class WeatherAwareMixin:
                 log.error("This is not a MotionStatusMixin/IMotion.")
                 return
 
-            # do we need to park?
-            if motion_status not in [MotionStatus.PARKED, MotionStatus.PARKING]:
+            # do we need to park? After a park() that timed out, PARKING may be all that is left of it
+            parking = motion_status == MotionStatus.PARKING and not self.__park_timed_out
+            if motion_status != MotionStatus.PARKED and not parking:
                 # error state?
                 if is_error_state:
                     # only log once when entering error state, and never try to park
@@ -101,16 +105,22 @@ class WeatherAwareMixin:
                     if self.__park_failure is None:
                         log.info("Shutting down: %s.", reason)
                     try:
-                        await msi.park()
+                        # a park() that never returns would hold the lock and silence all later bad weather
+                        await asyncio.wait_for(msi.park(), PARK_TIMEOUT)
+                    except TimeoutError:
+                        self.__park_timed_out = True
+                        self.__log_park_failure(ParkError(f"park() did not finish within {PARK_TIMEOUT:.0f} s."))
                     except Exception as e:
                         self.__log_park_failure(e)
                     else:
+                        self.__park_timed_out = False
                         if self.__park_failure is not None:
                             log.info("Parked after earlier failures.")
                             self.__park_failure = None
             elif motion_status == MotionStatus.PARKED:
                 # parked by other means
                 self.__park_failure = None
+                self.__park_timed_out = False
 
             # save error state
             self.__weatheraware_is_error_state = is_error_state

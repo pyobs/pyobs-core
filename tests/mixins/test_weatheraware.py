@@ -205,3 +205,26 @@ async def test_failing_park_is_logged_again_on_new_error_and_after_reminder_time
     messages = [r.getMessage() for r in caplog.records]
     assert sum("Could not park" in m for m in messages) == 3
     assert "Parked after earlier failures." in messages
+
+
+@pytest.mark.asyncio
+async def test_hanging_park_is_given_up_and_retried() -> None:
+    """A park() that never returns must not silence all later bad weather."""
+    roof = DummyRoof(weather="weatherstation")
+    calls = 0
+
+    async def park(**kwargs: object) -> None:
+        nonlocal calls
+        calls += 1
+        # as a driver would leave it when cancelled in the middle of closing
+        await roof._change_motion_status(MotionStatus.PARKING)
+        await asyncio.Event().wait()
+
+    roof.park = park  # type: ignore[method-assign]
+    set_bad = getattr(roof, "_WeatherAwareMixin__set_bad_weather")
+
+    with patch("pyobs.mixins.weatheraware.PARK_TIMEOUT", 0.05):
+        await set_bad()
+        await set_bad()
+
+    assert calls == 2

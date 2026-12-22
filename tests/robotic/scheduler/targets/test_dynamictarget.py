@@ -210,7 +210,32 @@ async def test_csv_picker_ra_unit_hour(observer: Observer, data: DataProvider, m
     time = Time("2025-11-03T23:00:00", scale="utc")
     result = await picker(time, task, data)
 
-    if result is not None:
-        assert isinstance(result, SiderealTarget)
-        # RA should be ~83.8 degrees (5.592 hours * 15)
-        assert abs(result.ra - 83.88) < 0.1
+    assert result is not None
+    assert isinstance(result, SiderealTarget)
+    # RA should be ~83.8 degrees (5.592 hours * 15)
+    assert abs(result.ra - 83.88) < 0.1
+
+
+@pytest.mark.parametrize("ra", ["6.0", "6"])
+@pytest.mark.asyncio
+async def test_csv_picker_ra_unit_hour_constraints(
+    observer: Observer, data: DataProvider, mock_vfs: MagicMock, ra: str
+) -> None:
+    """Constraints are evaluated at the RA converted to degrees, for float and integer columns."""
+    import pandas as pd
+
+    # RA 6h is close to the zenith at SAAO at this time, 6 deg would be far down in the west
+    df = pd.read_csv(io.StringIO(f"HIP,RAICRS,DEICRS\nHIP001,{ra},-30.000\n"))
+    mock_vfs.read_csv = AsyncMock(return_value=df)
+
+    picker = CsvPicker.model_validate(
+        {"csv": "/test/stars.csv", "name_col": "HIP", "ra_col": "RAICRS", "dec_col": "DEICRS", "ra_unit": "hour"},
+        context={"observer": observer, "vfs": mock_vfs},
+    )
+
+    task = make_task(constraints=[AirmassConstraint(max_airmass=1.5)])
+    time = Time("2025-11-04T02:00:00", scale="utc")
+    result = await picker(time, task, data)
+
+    assert isinstance(result, SiderealTarget)
+    assert result.ra == pytest.approx(90.0)

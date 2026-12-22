@@ -37,9 +37,9 @@ class CsvPicker(Picker):
         df = await self.vfs.read_csv(self.csv)
         if df is None:
             return False
-        ras = df[self.ra_col].values.astype(float)
         if self.ra_unit == "hour":
             df[self.ra_col] *= 15.0
+        ras = df[self.ra_col].values.astype(float)
         self._dataframe = df
         self._coords = SkyCoord(ra=ras * u.deg, dec=df[self.dec_col].values.astype(float) * u.deg)
         return True

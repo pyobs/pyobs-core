@@ -13,6 +13,11 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 - `InfluxPublisher` takes an optional `fields` list to write only those values.
 
+### Fixed
+
+- `CsvPicker` with `ra_unit: "hour"` evaluated constraints at the wrong position, since it used the RA in hours as
+  degrees. Only the returned target had the correct RA.
+
 ## [2.52.1] - 2026-12-22
 
 ### Changed

@@ -10,7 +10,12 @@ import aiohttp
 from pyobs.robotic import ObservationArchive, Task, TaskArchive
 from pyobs.robotic.observation import Observation, ObservationList, ObservationState
 from pyobs.robotic.storage.portal._validation import validate_portal_payload
-from pyobs.utils.http import LogThrottle, http_request_paginated, http_request_with_retries
+from pyobs.utils.http import (
+    LogThrottle,
+    http_request_paginated,
+    http_request_with_retries,
+    poll_error_quiet_for,
+)
 from pyobs.utils.time import Time
 
 log = logging.getLogger(__name__)
@@ -37,8 +42,9 @@ class PortalObservationArchive(ObservationArchive):
         self._last_update: Time | None = None
         self._last_marker: Time | None = None
         self._observations = ObservationList()
-        # First failure logs immediately at ERROR (someone should know right away); repeats
-        # during the same outage are throttled to at most one ERROR per minute.
+        # Failures log immediately at ERROR (someone should know right away), except for transient
+        # ones, which stay quiet long enough for a portal deploy; see poll_error_quiet_for().
+        # Repeats during the same outage are throttled to at most one ERROR per minute.
         self._poll_error_throttle = LogThrottle(quiet_for=0.0, interval=60.0)
         # Same pattern, keyed per observation id: a portal outage would otherwise re-log an
         # ERROR every poll for as long as the cancel PUT keeps failing.
@@ -73,7 +79,7 @@ class PortalObservationArchive(ObservationArchive):
                 await self._poll()
                 self._poll_error_throttle.clear("poll")
             except Exception as e:
-                if self._poll_error_throttle.should_escalate("poll"):
+                if self._poll_error_throttle.should_escalate("poll", poll_error_quiet_for(e)):
                     log.error("Failed to update observations from portal: %s", e)
                 else:
                     log.debug("Failed to update observations from portal: %s", e)

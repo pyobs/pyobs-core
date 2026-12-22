@@ -25,6 +25,9 @@ class LogThrottle:
     a key's state (and thus memory) is retained forever -- callers are responsible for using a
     bounded/stable set of keys (e.g. a fixed URL, not one that varies per call), since each
     distinct key gets its own independent streak and never expires on its own.
+
+    ``quiet_for`` can be overridden per call, so that one streak can apply a different quiet period
+    depending on the kind of failure (see :func:`poll_error_quiet_for`).
     """
 
     def __init__(self, quiet_for: float = 60.0, interval: float = 60.0) -> None:
@@ -32,12 +35,12 @@ class LogThrottle:
         self._interval = interval
         self._state: dict[str, tuple[float, float | None]] = {}
 
-    def should_escalate(self, key: str) -> bool:
+    def should_escalate(self, key: str, quiet_for: float | None = None) -> bool:
+        if quiet_for is None:
+            quiet_for = self._quiet_for
         now = time.monotonic()
         first_failure, last_escalated = self._state.setdefault(key, (now, None))
-        if now - first_failure >= self._quiet_for and (
-            last_escalated is None or now - last_escalated >= self._interval
-        ):
+        if now - first_failure >= quiet_for and (last_escalated is None or now - last_escalated >= self._interval):
             self._state[key] = (first_failure, now)
             return True
         return False
@@ -59,6 +62,29 @@ class InvalidResponseError(RuntimeError):
         self.status = status
         self.body = body
         super().__init__(f"Invalid response from server: HTTP {status}")
+
+
+# Polling loops stay quiet about transient errors for this long, to ride out a deploy of the remote
+# service. This counts from the first poll that failed after exhausting its retries.
+TRANSIENT_QUIET_FOR = 120.0
+
+
+def is_transient_error(exc: BaseException) -> bool:
+    """Whether an error looks like a temporary outage of the server, e.g. during a deploy.
+
+    True for gateway errors (HTTP 502/503/504), connection errors and timeouts. TLS errors are
+    connection errors in aiohttp, but don't go away by waiting, so they don't count.
+    """
+    if isinstance(exc, InvalidResponseError):
+        return exc.status in (502, 503, 504)
+    if isinstance(exc, aiohttp.ClientSSLError):
+        return False
+    return isinstance(exc, aiohttp.ClientConnectionError | aiohttp.ClientPayloadError | asyncio.TimeoutError)
+
+
+def poll_error_quiet_for(exc: BaseException) -> float:
+    """Quiet period for an error in a polling loop: none, unless the error is transient."""
+    return TRANSIENT_QUIET_FOR if is_transient_error(exc) else 0.0
 
 
 def _before_sleep(retry_state: RetryCallState) -> None:

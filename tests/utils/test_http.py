@@ -263,6 +263,43 @@ def test_log_throttle_keys_are_independent() -> None:
     assert throttle.should_escalate("b")  # not throttled by "a"'s escalation
 
 
+def test_log_throttle_quiet_for_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    throttle = httpmod.LogThrottle(quiet_for=0.0, interval=60.0)
+    t = [1000.0]
+    monkeypatch.setattr(httpmod.time, "monotonic", lambda: t[0])
+
+    assert not throttle.should_escalate("key", 120.0)
+    t[0] += 20.0
+    assert not throttle.should_escalate("key", 120.0)
+    assert throttle.should_escalate("key", 0.0)  # a different kind of failure in the same streak
+
+
+# ── transient errors ─────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "exc, transient",
+    [
+        (httpmod.InvalidResponseError(502), True),
+        (httpmod.InvalidResponseError(503), True),
+        (httpmod.InvalidResponseError(504), True),
+        (httpmod.InvalidResponseError(500), False),
+        (httpmod.InvalidResponseError(401), False),
+        (httpmod.InvalidResponseError(404), False),
+        (aiohttp.ClientConnectionError(), True),
+        (aiohttp.ServerDisconnectedError(), True),
+        (aiohttp.ClientPayloadError(), True),
+        (TimeoutError(), True),
+        (aiohttp.ClientConnectorSSLError(Mock(), OSError()), False),
+        (aiohttp.InvalidURL("foo"), False),
+        (ValueError("invalid payload"), False),
+    ],
+)
+def test_is_transient_error(exc: Exception, transient: bool) -> None:
+    assert httpmod.is_transient_error(exc) is transient
+    assert httpmod.poll_error_quiet_for(exc) == (httpmod.TRANSIENT_QUIET_FOR if transient else 0.0)
+
+
 # ── retry-warning throttling ────────────────────────────────────────────────
 
 

@@ -9,7 +9,12 @@ from pyobs.robotic.instruments import InstrumentCapabilities
 from pyobs.robotic.storage.portal._validation import validate_portal_payload
 from pyobs.robotic.storage.taskarchive import TaskArchive
 from pyobs.robotic.task import Project, Task
-from pyobs.utils.http import LogThrottle, http_request_paginated, http_request_with_retries
+from pyobs.utils.http import (
+    LogThrottle,
+    http_request_paginated,
+    http_request_with_retries,
+    poll_error_quiet_for,
+)
 from pyobs.utils.time import Time
 
 log = logging.getLogger(__name__)
@@ -35,8 +40,9 @@ class PortalTaskArchive(TaskArchive):
         self._tasks: list[Task] = list()
         self._instrument_capabilities: InstrumentCapabilities | None = None
         self._instrument_capabilities_marker: Time | None = None
-        # First failure logs immediately at ERROR (someone should know right away); repeats
-        # during the same outage are throttled to at most one ERROR per minute.
+        # Failures log immediately at ERROR (someone should know right away), except for transient
+        # ones, which stay quiet long enough for a portal deploy; see poll_error_quiet_for().
+        # Repeats during the same outage are throttled to at most one ERROR per minute.
         self._poll_error_throttle = LogThrottle(quiet_for=0.0, interval=60.0)
 
         if auto_update:
@@ -67,7 +73,7 @@ class PortalTaskArchive(TaskArchive):
                 await self._poll()
                 self._poll_error_throttle.clear("poll")
             except Exception as e:
-                if self._poll_error_throttle.should_escalate("poll"):
+                if self._poll_error_throttle.should_escalate("poll", poll_error_quiet_for(e)):
                     log.error("Failed to update tasks from portal: %s", e)
                 else:
                     log.debug("Failed to update tasks from portal: %s", e)
@@ -118,7 +124,7 @@ class PortalTaskArchive(TaskArchive):
                 self._instrument_capabilities_marker = last_instrument_update
             self._poll_error_throttle.clear("instrument_capabilities")
         except Exception as e:
-            if self._poll_error_throttle.should_escalate("instrument_capabilities"):
+            if self._poll_error_throttle.should_escalate("instrument_capabilities", poll_error_quiet_for(e)):
                 log.error("Failed to update instrument capabilities from portal: %s", e)
             else:
                 log.debug("Failed to update instrument capabilities from portal: %s", e)

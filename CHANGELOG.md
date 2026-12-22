@@ -9,6 +9,12 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+## [2.52.0] - 2026-12-22
+
+### Added
+
+- `trace_stalls` option for modules, logs the stacks of all threads while the event loop is blocked (#1251).
+
 ## [2.51.2] - 2026-12-22
 
 ### Changed

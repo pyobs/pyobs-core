@@ -9,6 +9,10 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Added
+
+- `InfluxPublisher` takes an optional `fields` list to write only those values.
+
 ### Fixed
 
 - `CsvPicker` with `ra_unit: "hour"` evaluated constraints at the wrong position, since it used the RA in hours as

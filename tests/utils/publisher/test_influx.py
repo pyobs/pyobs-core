@@ -90,6 +90,21 @@ async def test_nothing_to_write_skips_the_point(write: Mock) -> None:
     write.assert_not_called()
 
 
+@pytest.mark.asyncio
+async def test_fields_limits_what_is_written(write: Mock) -> None:
+    await publisher(measurement="m", fields=["seeing"])(time=T0, seeing=1.2, filter="clear", n_stars=10)
+
+    point = record(write)
+    assert point._fields == {"seeing": 1.2}
+    assert point._time == T0
+
+
+@pytest.mark.asyncio
+async def test_fields_without_any_value_skips_the_point(write: Mock) -> None:
+    await publisher(measurement="m", fields=["seeing"])(time=T0, seeing=None, filter="clear")
+    write.assert_not_called()
+
+
 @pytest.mark.parametrize("status", [400, 422])
 @pytest.mark.asyncio
 async def test_rejected_point_raises_value_error(write: Mock, status: int) -> None:

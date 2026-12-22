@@ -9,11 +9,13 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+## [2.52.1] - 2026-12-22
+
 ### Changed
 
 - The portal task and observation archives no longer log an error for a short outage of the portal, e.g. during an
   update. Gateway errors, connection errors and timeouts are only logged as errors after 2 minutes, everything else
-  still immediately.
+  still immediately (#1253).
 
 ## [2.52.0] - 2026-12-22
 

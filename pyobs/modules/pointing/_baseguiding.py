@@ -255,7 +255,7 @@ class BaseGuiding(BasePointing, IAutoGuiding, IFitsHeaderBefore, IFitsHeaderAfte
                 await self._reset_guiding(image=image)
                 return None
             if (date_obs - t0).sec < self._min_interval:
-                log.warning("Time between current and last image is too small, ignoring image...")
+                log.debug("Time between current and last image is too small, ignoring image...")
                 return None
 
             # check focus

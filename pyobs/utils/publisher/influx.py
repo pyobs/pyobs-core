@@ -43,6 +43,7 @@ class InfluxPublisher(Publisher):
         token: str,
         measurement: str,
         timeout: float = 10.0,
+        fields: list[str] | None = None,
         **kwargs: Any,
     ):
         """Initialize new InfluxDB publisher.
@@ -54,6 +55,8 @@ class InfluxPublisher(Publisher):
             token: API token with write access to the bucket.
             measurement: Name of the measurement.
             timeout: Timeout for each write in seconds.
+            fields: Names of the keywords to write as fields; all others are ignored. ``time`` is always used.
+                Without it, all keywords are written.
         """
         Publisher.__init__(self, **kwargs)
 
@@ -67,6 +70,7 @@ class InfluxPublisher(Publisher):
         self._org = org
         self._bucket = bucket
         self._measurement = measurement
+        self._fields = None if fields is None else set(fields)
         # doesn't connect yet
         self._client = InfluxDBClient(url=url, token=token, org=org, timeout=int(timeout * 1000))
 
@@ -100,7 +104,7 @@ class InfluxPublisher(Publisher):
             if name == "time":
                 if value is not None:
                     point.time(_to_datetime(value))
-            elif value is None:
+            elif value is None or (self._fields is not None and name not in self._fields):
                 continue
             elif isinstance(value, bool | str):
                 point.field(name, value)

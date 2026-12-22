@@ -9,6 +9,10 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Added
+
+- `InfluxPublisher` takes an optional `fields` list to write only those values.
+
 ### Changed
 
 - `OnDemandScheduler` calculates the schedule in its own process, so that the event loop of the module no longer stalls.

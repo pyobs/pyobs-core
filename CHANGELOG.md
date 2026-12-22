@@ -9,6 +9,8 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+## [2.54.0] - 2026-12-22
+
 ### Added
 
 - `pyobs.utils.parallel.run_abortable()` runs an action until it is done, gets aborted or times out.

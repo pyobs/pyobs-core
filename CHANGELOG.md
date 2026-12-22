@@ -9,6 +9,10 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Added
+
+- `InfluxPublisher` takes an optional `fields` list to write only those values.
+
 ## [2.52.1] - 2026-12-22
 
 ### Changed

@@ -3,7 +3,10 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import sys
+import threading
 import time
+import traceback
 import typing
 from collections.abc import Callable, Coroutine
 from typing import Any, TypeVar, cast
@@ -118,6 +121,7 @@ class Module(Object, IModule, IConfig):
         own_comm: bool = True,
         additional_config_variables: list[str] | None = None,
         acl: dict[str, Any] | None = None,
+        trace_stalls: bool = False,
         **kwargs: Any,
     ):
         """
@@ -127,6 +131,7 @@ class Module(Object, IModule, IConfig):
             additional_config_variables: List of additional variable names available to remote config getter/setter.
             acl: Access control config, with either an "allow" or a "deny" key (mutually exclusive), and an
                 optional "mode" key ("enforce", the default, or "log"). No acl block means fully open access.
+            trace_stalls: Log the stacks of all threads while the event loop is blocked. For debugging, costs some CPU.
         """
         Object.__init__(self, **kwargs)
 
@@ -135,6 +140,8 @@ class Module(Object, IModule, IConfig):
         # of only showing up indirectly as this module failing to answer other modules'
         # requests in time
         self.add_background_task(self._watch_event_loop_lag)
+        if trace_stalls:
+            self.add_background_task(self._trace_event_loop_stalls)
 
         # get list of client interfaces
         self._interfaces: list[type[Interface]] = []
@@ -215,6 +222,67 @@ class Module(Object, IModule, IConfig):
                 log.warning("Event loop recovered after being stalled for %.2fs total.", now - stalled_since)
                 stalled_since = None
             last = now
+
+    # heartbeat/poll interval and threshold for trace_stalls. The threshold is below _LOOP_LAG_WARN_THRESHOLD, so
+    # that the stack is taken while a block of that length is still running
+    _STALL_TRACE_INTERVAL = 0.1
+    _STALL_TRACE_THRESHOLD = 0.3
+
+    async def _trace_event_loop_stalls(self) -> None:
+        """Updates a heartbeat, which a separate thread watches. _watch_event_loop_lag only runs after a block has
+        ended, so it cannot tell what caused it."""
+        heartbeat = [time.monotonic()]
+        stop = threading.Event()
+        watcher = threading.Thread(
+            target=self._watch_heartbeat,
+            args=(heartbeat, stop, threading.get_ident()),
+            name="pyobs-stall-trace",
+            daemon=True,
+        )
+        watcher.start()
+        try:
+            while True:
+                heartbeat[0] = time.monotonic()
+                await asyncio.sleep(self._STALL_TRACE_INTERVAL)
+        finally:
+            stop.set()
+
+    def _watch_heartbeat(self, heartbeat: list[float], stop: threading.Event, loop_thread: int) -> None:
+        """Runs in its own thread and logs all stacks once per stall.
+
+        Note that code holding the GIL also blocks this thread, so the stacks are then taken after it released it.
+
+        Args:
+            heartbeat: Single-element list with the time of the last heartbeat.
+            stop: Set to end the thread.
+            loop_thread: ID of the thread running the event loop.
+        """
+        reported = False
+        while not stop.wait(self._STALL_TRACE_INTERVAL):
+            lag = time.monotonic() - heartbeat[0] - self._STALL_TRACE_INTERVAL
+            if lag <= self._STALL_TRACE_THRESHOLD:
+                reported = False
+            elif not reported:
+                reported = True
+                # local log only, the stacks are too long to be sent to other modules
+                log.warning(
+                    "Event loop blocked for %.2fs, stacks:\n%s",
+                    lag,
+                    self._format_stacks(loop_thread),
+                    extra={"pyobs_no_forward": True},
+                )
+
+    @staticmethod
+    def _format_stacks(loop_thread: int) -> str:
+        """Returns the stacks of all other threads, the event loop's first."""
+        names = {t.ident: t.name for t in threading.enumerate()}
+        frames = sys._current_frames()
+        frames.pop(threading.get_ident(), None)
+        return "".join(
+            f"Thread {names.get(ident, ident)}{' (event loop)' if ident == loop_thread else ''}:\n"
+            + "".join(traceback.format_stack(frames[ident]))
+            for ident in sorted(frames, key=lambda i: i != loop_thread)
+        )
 
     # exception types that always need local attention, regardless of _disable_exception_logging:
     # ModuleError means the module itself is broken; UnclassifiedError means something escaped

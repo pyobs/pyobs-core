@@ -3968,7 +3968,7 @@ wheels = [
 
 [[package]]
 name = "pyobs-core"
-version = "2.51.2"
+version = "2.52.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },

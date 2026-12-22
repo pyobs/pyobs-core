@@ -13,7 +13,14 @@ if TYPE_CHECKING:
 
 
 class Picker(PolymorphicBaseModel, metaclass=abc.ABCMeta):
-    """A helper class for picking a target from a list."""
+    """A helper class for picking a target from a list.
+
+    Pickers are called in the process that calculates the schedule, where neither comm nor VFS are available. Anything
+    that needs them has to be done in prepare().
+    """
+
+    async def prepare(self) -> None:
+        """Called before every calculation of a schedule in the main process, e.g. for loading files."""
 
     @abc.abstractmethod
     async def __call__(self, time: Time, task: Task, data: DataProvider) -> Target | None: ...

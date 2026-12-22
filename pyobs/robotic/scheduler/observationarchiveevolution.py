@@ -41,8 +41,26 @@ class ObservationArchiveEvolution:
     def freeze(self) -> None:
         """Freezes observation cache. After this: a task-id miss raises RuntimeError; a night
         miss seeds an empty list (future nights are provably empty of COMPLETED observations,
-        since `start` is pinned at least `_safety_time` ahead of real wall-clock time)."""
+        since `start` is pinned at least `_safety_time` ahead of real wall-clock time). The archive is
+        not needed anymore and dropped, so that this object can be sent to another process."""
         self._frozen = True
+        self._obs_archive = None
+
+    def __getstate__(self) -> dict[str, Any]:
+        """State for pickling. Reduces the tasks of all observations to their IDs, nothing else of them is used."""
+        from pyobs.robotic.observation import ObservationList
+
+        def reduce(lists: dict[Any, ObservationList]) -> dict[Any, ObservationList]:
+            return {
+                key: ObservationList([o.model_copy(update={"task": o.task_id, "target": None}) for o in observations])
+                for key, observations in lists.items()
+            }
+
+        return {
+            **self.__dict__,
+            "_obs_for_task": reduce(self._obs_for_task),
+            "_obs_for_night": reduce(self._obs_for_night),
+        }
 
     async def evolve(self, scheduled_task: Observation, night: datetime.date) -> None:
         from pyobs.robotic.observation import Observation, ObservationState

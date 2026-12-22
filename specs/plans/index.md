@@ -62,7 +62,7 @@ Implementation plans, checklist-style. Newest at the bottom.
 - [2026-08-05-scheduler-archive-prefetch-for-process-isolation.md](2026-08-05-scheduler-archive-prefetch-for-process-isolation.md) —
   split archive prefetch from CPU-bound merit evaluation. **steps 1-3 implemented 2026-08-06; step
   4 (`ProcessPoolExecutor` swap) dropped 2026-08-15, stress test showed no GIL contention at 6x
-  scale — doc recommends marking closed**
+  scale. Closed, superseded by 2026-12-22-scheduler-process**
 - [2026-08-09-object-kwarg-validation.md](2026-08-09-object-kwarg-validation.md) — surface
   unrecognized kwargs in `Object.__init__`. **implemented, closed 2026-08-19** (comm_cfg leak fixed
   at source, #773; fleet cleanup done; enforcement landed as #782, prerequisite was
@@ -452,3 +452,7 @@ Implementation plans, checklist-style. Newest at the bottom.
 - [2026-12-21-derotator-irotation.md](2026-12-21-derotator-irotation.md): `IRotation` semantics and
   `RotationState.position`, `BrotAltAzDerotatorTelescope`, Gemini fixes. **implemented, MONET configs and on-sky check open** (Repos: pyobs-core,
   pyobs-brot, pyobs-gemini)
+- [2026-12-22-scheduler-process.md](2026-12-22-scheduler-process.md): run `OnDemandScheduler` in its own process, with a
+  helper shared with `AstroplanScheduler`, since its thread starves the event loop of the GIL. **implemented, not
+  released**
+  (Repos: pyobs-core)

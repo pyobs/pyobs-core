@@ -5,6 +5,7 @@ import inspect
 import json
 import logging
 import time
+from contextlib import aclosing
 from typing import Any
 
 import astropy.units as u
@@ -201,7 +202,7 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
         log.info("Downloaded %d schedulable tasks(s).", len(tasks))
 
         # download projects -- keep the old list around long enough to diff against below,
-        # mirroring self._tasks (only overwritten once _need_update has been decided)
+        # mirroring self._tasks (only overwritten once need_update has been decided)
         old_projects = self._projects
         projects = await self._task_archive.get_projects()
         projects_changed = {p.code: p.model_dump() for p in projects} != {p.code: p.model_dump() for p in old_projects}
@@ -210,8 +211,8 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
         removed, added = self._compare_task_lists(self._tasks, tasks)
         changed = self._changed_task_ids(self._tasks, tasks)
 
-        # schedule update
-        self._need_update = True
+        # schedule update? Never reset self._need_update here, something else may have requested an update as well
+        need_update = True
 
         # no changes at all?
         if (
@@ -223,7 +224,7 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
         ):
             # no need to re-schedule
             log.info("No change in list of blocks detected.")
-            self._need_update = False
+            need_update = False
 
         # has only the current block been removed, with nothing else changed?
         log.info("Removed: %d, added: %d, changed: %d", len(removed), len(added), len(changed))
@@ -243,15 +244,16 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
         ):
             # no need to re-schedule
             log.info("Only one removed block detected, which is the one currently running.")
-            self._need_update = False
+            need_update = False
 
         # store blocks
         self._tasks = tasks
         self._projects = projects
 
         # schedule update
-        if self._need_update:
+        if need_update:
             log.info("Triggering scheduler run...")
+            await self._request_update()
 
         # remember now
         self._initial_update_done = True
@@ -309,8 +311,6 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
                 self._need_update = False
 
                 try:
-                    # TODO: add abort (see old robotic/scheduler.py)
-
                     # start time
                     start_time = time.time()
 
@@ -342,27 +342,35 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
                     scheduled_tasks = ObservationList()
                     first = True
                     instrument_capabilities = self._task_archive.get_instrument_capabilities()
-                    async for scheduled_task in self._scheduler.schedule(
+
+                    # schedule() resets an earlier abort, so don't even start if an update was requested by now
+                    if self._need_update:
+                        continue
+                    schedule = self._scheduler.schedule(
                         self._tasks, self._projects, start, end, instrument_capabilities=instrument_capabilities
-                    ):
-                        # remember for later
-                        scheduled_tasks.append(scheduled_task)
+                    )
+                    async with aclosing(schedule):
+                        async for scheduled_task in schedule:
+                            # remember for later
+                            scheduled_tasks.append(scheduled_task)
 
-                        if self._need_update:
-                            log.info("Not using scheduler results, since update was requested.")
-                            break
+                            if self._need_update:
+                                log.info("Not using scheduler results, since update was requested.")
+                                break
 
-                        # on first task, we have to clear the schedule
-                        if first:
-                            first = False
-                            log.info("Finished calculating next task:")
-                            self._log_scheduled_task(ObservationList([scheduled_task]))
+                            # on first task, we have to clear the schedule
+                            if first:
+                                first = False
+                                log.info("Finished calculating next task:")
+                                self._log_scheduled_task(ObservationList([scheduled_task]))
 
-                            # set new safety_time as duration + 20%, but at least _min_safety_time
-                            self._safety_time = max((time.time() - start_time) * 1.2 * u.second, self._min_safety_time)
+                                # set new safety_time as duration + 20%, but at least _min_safety_time
+                                self._safety_time = max(
+                                    (time.time() - start_time) * 1.2 * u.second, self._min_safety_time
+                                )
 
-                            # submit it
-                            await self._schedule.add_observations(ObservationList([scheduled_task]))
+                                # submit it
+                                await self._schedule.add_observations(ObservationList([scheduled_task]))
 
                     if self._need_update:
                         log.info("Not using scheduler results, since update was requested.")
@@ -382,9 +390,6 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
                     # record + publish
                     self._last_reschedule = Time.now()
                     await self.comm.set_state(IRoboticScheduler, SchedulerState(last_reschedule=self._last_reschedule))
-
-                except asyncio.CancelledError:
-                    return
 
                 except Exception:
                     log.exception("Something went wrong")
@@ -411,7 +416,7 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
 
     async def run(self, **kwargs: Any) -> None:
         """Trigger a re-schedule."""
-        self._need_update = True
+        await self._request_update()
 
     async def get_schedule(self, limit: int = 20, **kwargs: Any) -> list[RoboticTask]:
         """Return the upcoming (pending/in-progress) schedule, most imminent first.
@@ -449,10 +454,15 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
             tasks.append(RoboticTask.from_observation(obs))
         return tasks
 
-    def _trigger_reschedule(self, start: Time) -> None:
+    async def _trigger_reschedule(self, start: Time) -> None:
         """Flag a reschedule for the next `_schedule_worker` iteration, starting from `start`."""
-        self._need_update = True
         self._schedule_start = start
+        await self._request_update()
+
+    async def _request_update(self) -> None:
+        """Request a new schedule and stop a running calculation, since its result would not be used."""
+        self._need_update = True
+        await self._scheduler.abort()
 
     async def _on_task_started(self, event: Event, sender: str) -> bool:
         """Re-schedule when task has started and we can predict its end.
@@ -474,7 +484,7 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
             # get ETA in minutes
             eta = (event.eta - Time.now()).sec / 60 if event.eta is not None else 0.0
             log.info("Received task started event with ETA of %.0f minutes, triggering new scheduler run...", eta)
-            self._trigger_reschedule(event.eta if event.eta is not None else Time.now())
+            await self._trigger_reschedule(event.eta if event.eta is not None else Time.now())
 
         return True
 
@@ -496,7 +506,7 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
         if self._trigger_on_task_finished:
             # get ETA in minutes
             log.info("Received task finished event, triggering new scheduler run...")
-            self._trigger_reschedule(Time.now())
+            await self._trigger_reschedule(Time.now())
 
         return True
 
@@ -524,7 +534,7 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
 
         log.info("Received task skipped event (%s), triggering new scheduler run...", event.reason)
         self._last_skip_reschedule = now
-        self._trigger_reschedule(now)
+        await self._trigger_reschedule(now)
         return True
 
     async def _on_good_weather(self, event: Event, sender: str) -> bool:
@@ -540,7 +550,7 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
         # get ETA in minutes
         eta = (event.eta - Time.now()).sec / 60 if event.eta is not None else 0.0
         log.info("Received good weather event with ETA of %.0f minutes, triggering new scheduler run...", eta)
-        self._trigger_reschedule(event.eta if event.eta is not None else Time.now())
+        await self._trigger_reschedule(event.eta if event.eta is not None else Time.now())
         return True
 
     async def abort(self, **kwargs: Any) -> None:

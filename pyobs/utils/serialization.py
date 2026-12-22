@@ -36,6 +36,14 @@ class BaseModel(PydanticBaseModel, PrivateAttrMixin):
             self._timezone = info.context.get("timezone")
         return self
 
+    def __getstate__(self) -> dict[Any, Any]:
+        """State for pickling, without the live objects, which only work in this process."""
+        state = super().__getstate__()
+        private = state.get("__pydantic_private__")
+        if private is not None:
+            state = {**state, "__pydantic_private__": {**private, "_comm": None, "_vfs": None}}
+        return state
+
 
 class PolymorphicBaseModel(BaseModel, metaclass=ABCMeta):  # type: ignore[misc]
     """Pydantic base model for pyobs sub classes that need to be serialized."""

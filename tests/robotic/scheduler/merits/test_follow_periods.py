@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import pickle
 import threading
 from unittest.mock import AsyncMock
 
@@ -13,7 +14,6 @@ from astropy.utils import iers
 from pyobs.robotic import Observation, Task
 from pyobs.robotic.observation import ObservationList, ObservationState
 from pyobs.robotic.scheduler import DataProvider
-from pyobs.robotic.scheduler._executor import run_cpu_bound
 from pyobs.robotic.scheduler.merits import ConstantMerit, FollowMerit, PerNightMerit
 from pyobs.robotic.scheduler.observationarchiveevolution import ObservationArchiveEvolution
 from pyobs.robotic.scheduler.ondemandscheduler import OnDemandScheduler
@@ -106,16 +106,16 @@ async def test_real_and_evolved_history_share_boundaries_and_merits(mode, longit
     ]
     follow = FollowMerit(task_id="lights")
     limit = PerNightMerit(count=2)
-    assert await run_cpu_bound(follow, time, follower, data) == 1.0
-    assert await run_cpu_bound(limit, time, prerequisite, data) == 0.0
+    assert await follow(time, follower, data) == 1.0
+    assert await limit(time, prerequisite, data) == 0.0
     # The next cycle is empty after freeze, even when the inclusive backend query
     # returned its opening observation. Evolution then enables the new prerequisite.
-    assert await run_cpu_bound(follow, end, follower, data) == 0.0
-    assert await run_cpu_bound(limit, end, prerequisite, data) == 1.0  # only the opening record counts
+    assert await follow(end, follower, data) == 0.0
+    assert await limit(end, prerequisite, data) == 1.0  # only the opening record counts
     planned = record(prerequisite, end + datetime.timedelta(minutes=10))
     await evolution.evolve(planned, data.night(planned.start))
-    assert await run_cpu_bound(follow, planned.end, follower, data) == 1.0
-    assert await run_cpu_bound(follow, time, follower, data) == 1.0
+    assert await follow(planned.end, follower, data) == 1.0
+    assert await follow(time, follower, data) == 1.0
     assert archive.get_observations.call_count == 3
 
 
@@ -160,7 +160,7 @@ async def test_standalone_evolve_date_only_and_no_archive():
         ("day", 9.9445, 51.5606, "2026-04-13T14:00:00"),
     ],
 )
-async def test_scheduler_propagates_mode_and_freezes_before_worker(mode, longitude, latitude, stamp, monkeypatch):
+async def test_scheduler_propagates_mode_and_freezes_before_process(mode, longitude, latitude, stamp, monkeypatch):
     observer = Observer(location=EarthLocation.from_geodetic(longitude, latitude, 200))
     time = Time(stamp)
     task = Task(id="lights", name="Lights", duration=300)
@@ -173,11 +173,22 @@ async def test_scheduler_propagates_mode_and_freezes_before_worker(mode, longitu
     async def schedule_in_interval(tasks, projects, start, end, data, **kwargs):
         assert data.archive._frozen
         assert data.archive.periods.mode == mode
-        assert await run_cpu_bound(FollowMerit(task_id="lights"), start, task, data) == 1.0
+        assert await FollowMerit(task_id="lights")(start, tasks[0], data) == 1.0
         seen.append(data)
-        yield record(task, start, state=ObservationState.PENDING)
+        yield record(tasks[0], start, state=ObservationState.PENDING)
 
-    monkeypatch.setattr(scheduler, "schedule_in_interval", schedule_in_interval)
+    async def run_in_process(func, *args, abort):
+        # run it here, but with copies of all arguments
+        args = pickle.loads(pickle.dumps(args))
+        items = []
+        await func(items.append, *args)
+        for item in items:
+            yield item
+
+    monkeypatch.setattr("pyobs.robotic.scheduler.ondemandscheduler.run_in_process", run_in_process)
+    monkeypatch.setattr(
+        OnDemandScheduler, "schedule_in_interval", lambda self, *args, **kwargs: schedule_in_interval(*args, **kwargs)
+    )
     result = [obs async for obs in scheduler.schedule([task], [], time, time + datetime.timedelta(hours=1))]
     assert len(result) == 1
     assert len(seen[0].archive._obs_for_night[seen[0].night(time)]) == 2

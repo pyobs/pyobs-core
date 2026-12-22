@@ -142,7 +142,7 @@ async def run_in_process(func: Callable[..., Any], *args: Any, abort: asyncio.Ev
         receiver.close()
 
     # a single thread, so that stop() always runs after start(), even if we get cancelled in between
-    executor = ThreadPoolExecutor(max_workers=1)
+    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pyobs-scheduler-process")
     try:
         # start() waits until the new process has read its arguments
         await asyncio.shield(loop.run_in_executor(executor, process.start))

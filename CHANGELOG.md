@@ -22,6 +22,8 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 - The `Scheduler` module no longer hangs on shutdown if it is stopped while calculating a schedule.
 - A requested schedule update is no longer lost if the task list is updated at the same time.
 - The messages of `trace_stalls` contain the module name.
+- `CsvPicker` with `ra_unit: "hour"` evaluated constraints at the wrong position, since it used the RA in hours as
+  degrees. Only the returned target had the correct RA.
 
 ## [2.52.1] - 2026-12-22
 

@@ -6,6 +6,7 @@ import asyncio
 import logging
 import multiprocessing as mp
 import os
+import threading
 import time
 import warnings
 from typing import Any
@@ -138,12 +139,10 @@ async def test_cancelling_twice_leaves_no_process(delay: float) -> None:
     with pytest.raises(asyncio.CancelledError):
         await task
 
-    # cleaning up continues in a thread
-    for _ in range(50):
-        if set(mp.active_children()) <= before:
-            break
-        await asyncio.sleep(0.1)
-    await asyncio.sleep(0.3)
+    # starting and cleaning up continue in a thread, and a process is only listed after it has started
+    async with asyncio.timeout(20):
+        while any(t.name.startswith("pyobs-scheduler-process") for t in threading.enumerate()):
+            await asyncio.sleep(0.05)
     assert set(mp.active_children()) <= before
 
 

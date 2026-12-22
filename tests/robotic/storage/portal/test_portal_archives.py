@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import astropy.units as u
@@ -13,6 +14,7 @@ from pyobs.robotic.observation import Observation, ObservationList, ObservationS
 from pyobs.robotic.storage.portal.observationarchive import PortalObservationArchive
 from pyobs.robotic.storage.portal.taskarchive import PortalTaskArchive
 from pyobs.robotic.task import Project
+from pyobs.utils import http as httpmod
 from pyobs.utils.time import Time
 
 # ── fixtures ──────────────────────────────────────────────────────────────────
@@ -1114,3 +1116,62 @@ async def test_obs_get_current_prefers_latest_end_among_in_progress() -> None:
     result = await archive.get_current_observation()
     assert result is not None
     assert result.end == current.end
+
+
+# ── logging of poll errors ───────────────────────────────────────────────────
+
+
+async def run_failing_polls(archive, exc: Exception, polls: int, seconds_per_poll: float, mocker) -> None:
+    """Runs the background loop for a number of polls that all fail with the given exception."""
+    t = [1000.0]
+    mocker.patch.object(httpmod.time, "monotonic", lambda: t[0])
+    mocker.patch.object(archive, "_poll", AsyncMock(side_effect=exc))
+    count = 0
+
+    async def sleep(_: float) -> None:
+        nonlocal count
+        count += 1
+        t[0] += seconds_per_poll
+        if count >= polls:
+            raise asyncio.CancelledError
+
+    mocker.patch(f"{type(archive).__module__}.asyncio.sleep", sleep)
+    with pytest.raises(asyncio.CancelledError):
+        await archive._check_for_changes()
+
+
+def error_records(caplog) -> list:
+    return [r for r in caplog.records if r.levelname == "ERROR"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("make_archive", [make_task_archive, make_obs_archive])
+async def test_poll_stays_quiet_during_short_outage(make_archive, mocker, caplog) -> None:
+    # polls at 0, 20, ..., 100 s
+    await run_failing_polls(make_archive(), httpmod.InvalidResponseError(502), 6, 20.0, mocker)
+    assert error_records(caplog) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("make_archive", [make_task_archive, make_obs_archive])
+async def test_poll_logs_error_in_long_outage(make_archive, mocker, caplog) -> None:
+    # polls at 0, 20, ..., 180 s, so errors at 120 and 180 s
+    await run_failing_polls(make_archive(), httpmod.InvalidResponseError(502), 10, 20.0, mocker)
+    assert len(error_records(caplog)) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("make_archive", [make_task_archive, make_obs_archive])
+async def test_poll_logs_other_errors_immediately(make_archive, mocker, caplog) -> None:
+    await run_failing_polls(make_archive(), httpmod.InvalidResponseError(401), 1, 20.0, mocker)
+    assert len(error_records(caplog)) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status, errors", [(502, 0), (401, 1)])
+async def test_instrument_capabilities_poll_error_logging(status, errors, mocker, caplog) -> None:
+    archive = make_task_archive()
+    exc = httpmod.InvalidResponseError(status)
+    mocker.patch.object(archive, "_last_instrument_update_time", AsyncMock(side_effect=exc))
+    await archive._poll_instrument_capabilities()
+    assert len(error_records(caplog)) == errors

@@ -1,6 +1,6 @@
 # Plan: run the on-demand scheduler in its own process
 
-Status: **implemented, not released** (2026-12-22)
+Status: **implemented, released in 2.53.0** (2026-12-22), comparison of one night on MONET/N still open
 Repos: pyobs-core
 
 Supersedes step 4 of [2026-08-05-scheduler-archive-prefetch-for-process-isolation.md](2026-08-05-scheduler-archive-prefetch-for-process-isolation.md).
@@ -182,7 +182,8 @@ The schedules are identical.
 - [x] 7. Module name in stall traces
 - [x] 8. Update the plan from 2026-08-05 and `steering/scheduler-cpu-bound-merit-evaluation-stalls-event-loop.md`: GIL
       contention is confirmed
-- [ ] 9. Release, install on MONET/N, compare one night
+- [x] 9. Release and install on MONET/N. First run there: no stalls, first task after 4 s, full run 3 min 53 s
+- [ ] 10. Compare one night on MONET/N
 
 Done when a night on MONET/N shows no stalls during schedule runs, the first task still arrives within about 10 s, and a
 full run does not take longer than now.

@@ -4,7 +4,8 @@ import asyncio
 
 import pytest
 
-from pyobs.utils.parallel import Future, acquire_lock, event_wait
+from pyobs.utils import exceptions as exc
+from pyobs.utils.parallel import Future, acquire_lock, event_wait, run_abortable
 
 # ── basic functionality ───────────────────────────────────────────────────────
 
@@ -214,3 +215,68 @@ async def test_acquire_lock_returns_true_when_released_during_wait() -> None:
     asyncio.create_task(release_later())
     result = await acquire_lock(lock, timeout=1.0)
     assert result is True
+
+
+# ── run_abortable ─────────────────────────────────────────────────────────────
+
+
+async def _run(action, abort: asyncio.Event, timeout: float = 1.0) -> None:
+    await run_abortable(action, abort, timeout, aborted=exc.AbortedError("aborted"), timed_out=exc.MoveError("late"))
+
+
+@pytest.mark.asyncio
+async def test_run_abortable_returns_when_action_is_done() -> None:
+    done = []
+
+    async def action() -> None:
+        done.append(True)
+
+    await _run(action(), asyncio.Event())
+    assert done == [True]
+
+
+@pytest.mark.asyncio
+async def test_run_abortable_passes_on_errors_of_action() -> None:
+    async def action() -> None:
+        raise ValueError("oops")
+
+    with pytest.raises(ValueError, match="oops"):
+        await _run(action(), asyncio.Event())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("abort_after, error", [(0.01, exc.AbortedError), (None, exc.MoveError)])
+async def test_run_abortable_cancels_hanging_action(abort_after: float | None, error: type[exc.PyobsError]) -> None:
+    unwound = []
+
+    async def action() -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            unwound.append(True)
+
+    abort = asyncio.Event()
+    if abort_after is not None:
+        asyncio.get_running_loop().call_later(abort_after, abort.set)
+
+    with pytest.raises(error):
+        await _run(action(), abort, timeout=0.1)
+    assert unwound == [True]
+
+
+@pytest.mark.asyncio
+async def test_run_abortable_cancels_action_if_cancelled_itself() -> None:
+    unwound = []
+
+    async def action() -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            unwound.append(True)
+
+    task = asyncio.create_task(_run(action(), asyncio.Event()))
+    await asyncio.sleep(0.01)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert unwound == [True]

@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from pyobs.modules import Module
+from pyobs.utils.logging.context import module_name
 
 
 @pytest.mark.asyncio
@@ -70,7 +71,11 @@ def _block_the_loop() -> None:
 @pytest.mark.asyncio
 async def test_trace_stalls_logs_blocking_stack_once(mocker) -> None:
     m = Module(trace_stalls=True)
-    warning = mocker.patch("pyobs.modules.module.log.warning")
+    names = []
+    warning = mocker.patch(
+        "pyobs.modules.module.log.warning", side_effect=lambda *a, **k: names.append(module_name.get())
+    )
+    module_name.set("camera")
     task = asyncio.create_task(m._trace_event_loop_stalls())
     await asyncio.sleep(0.3)
     warning.assert_not_called()
@@ -85,6 +90,7 @@ async def test_trace_stalls_logs_blocking_stack_once(mocker) -> None:
     stacks = warning.call_args[0][2]
     assert "(event loop)" in stacks
     assert "_block_the_loop" in stacks
+    assert names == ["camera"]
     assert warning.call_args[1]["extra"] == {"pyobs_no_forward": True}
 
 

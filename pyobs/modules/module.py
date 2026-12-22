@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import inspect
 import logging
 import sys
@@ -233,9 +234,10 @@ class Module(Object, IModule, IConfig):
         ended, so it cannot tell what caused it."""
         heartbeat = [time.monotonic()]
         stop = threading.Event()
+        # run in a copy of the context, which contains the name of the module for the log
         watcher = threading.Thread(
-            target=self._watch_heartbeat,
-            args=(heartbeat, stop, threading.get_ident()),
+            target=contextvars.copy_context().run,
+            args=(self._watch_heartbeat, heartbeat, stop, threading.get_ident()),
             name="pyobs-stall-trace",
             daemon=True,
         )

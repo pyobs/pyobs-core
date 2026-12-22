@@ -5,6 +5,9 @@ session event-loop conflict. Step 4 (`ProcessPoolExecutor` swap) dropped 2026-08
 showed no worker-thread GIL contention at 6x current scale (see "Update 2026-08-15" below).
 Recommend marking closed.
 
+**Update 2026-12-22:** stack dumps from MONET/N do show that GIL contention. The calculation now runs in one process per
+schedule, see [2026-12-22-scheduler-process.md](2026-12-22-scheduler-process.md). This plan is closed.
+
 Issues: follow-up to `specs/plans/scheduler-event-loop-blocking.md` (implemented 2026-07-30, fixed
 a 2.86s/4.86s stall by moving `evaluate_constraints_and_merits` onto a dedicated
 `ThreadPoolExecutor`). A smaller residual stall (0.61s/2.61s) was seen on `iagvt`'s `scheduler`

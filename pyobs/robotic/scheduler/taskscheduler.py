@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import abc
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING
 
 from pyobs.object import Object
@@ -26,7 +26,7 @@ class TaskScheduler(Object, metaclass=abc.ABCMeta):
         start: Time,
         end: Time,
         instrument_capabilities: InstrumentCapabilities | None = None,
-    ) -> AsyncIterator[Observation]:
+    ) -> AsyncGenerator[Observation, None]:
         # if we don't yield once here, mypy doesn't like this, see:
         # https://github.com/python/mypy/issues/5385
         # https://github.com/python/mypy/issues/5070

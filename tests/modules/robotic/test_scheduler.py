@@ -1,5 +1,5 @@
 import asyncio
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import astropy.units as u
 import pytest
@@ -18,6 +18,8 @@ from pyobs.robotic.storage.lco.observationarchive import LcoObservationArchive
 from pyobs.robotic.storage.portal.observationarchive import PortalObservationArchive
 from pyobs.robotic.task import TaskData
 from pyobs.utils.time import Time
+
+_real_sleep = asyncio.sleep
 
 
 class DummyTask(Task):
@@ -820,7 +822,7 @@ async def test_schedule_worker_catches_exceptions_and_continues(mocker) -> None:
 
 
 @pytest.mark.asyncio
-async def test_schedule_worker_returns_on_cancelled_error_in_try_block(mocker) -> None:
+async def test_schedule_worker_propagates_cancelled_error_in_try_block(mocker) -> None:
     scheduler = make_scheduler()
     scheduler._need_update = True
     scheduler._initial_update_done = True
@@ -831,8 +833,9 @@ async def test_schedule_worker_returns_on_cancelled_error_in_try_block(mocker) -
 
     mocker.patch("pyobs.modules.robotic.scheduler.asyncio.sleep", side_effect=fake_sleep)
 
-    # returns cleanly, does not propagate CancelledError past _schedule_worker
-    await scheduler._schedule_worker()
+    # a normal return would make the background task start the worker again
+    with pytest.raises(asyncio.CancelledError):
+        await scheduler._schedule_worker()
 
 
 # ── run ──────────────────────────────────────────────────────────────────────
@@ -842,6 +845,90 @@ async def test_schedule_worker_returns_on_cancelled_error_in_try_block(mocker) -
 async def test_run_sets_need_update() -> None:
     scheduler = make_scheduler()
     await scheduler.run()
+    assert scheduler._need_update is True
+    scheduler._scheduler.abort.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_update_during_calculation_stops_it_and_starts_again() -> None:
+    task = DummyTask(id=1, name="t1", duration=100)
+    obs = make_obs(task, "2024-01-01T00:00:00", "2024-01-01T00:05:00")
+    aborted, calls = asyncio.Event(), []
+
+    async def schedule(*args, **kwargs):
+        calls.append(args)
+        yield obs
+        if len(calls) == 1:
+            # second block takes forever
+            await aborted.wait()
+        else:
+            finished.set()
+
+    finished = asyncio.Event()
+    scheduler = make_scheduler()
+    scheduler._scheduler.schedule = schedule
+    scheduler._scheduler.abort = AsyncMock(side_effect=aborted.set)
+    scheduler._schedule.get_current_observation = AsyncMock(return_value=None)
+    scheduler._initial_update_done = scheduler._need_update = True
+
+    async def short_sleep(t: float) -> None:
+        await _real_sleep(0.01)
+
+    with patch("pyobs.modules.robotic.scheduler.asyncio.sleep", short_sleep):
+        worker = asyncio.create_task(scheduler._schedule_worker())
+        while not calls:
+            await _real_sleep(0.01)
+        await scheduler._on_task_skipped(TaskSkippedEvent(id=1, name="t1", reason="late"), "mastermind")
+        await asyncio.wait_for(finished.wait(), 5)
+        worker.cancel()
+        await asyncio.wait([worker])
+
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_worker_ends_when_cancelled_during_calculation() -> None:
+    """Otherwise its background task starts it again, and the module never shuts down."""
+    calls, closed = [], []
+
+    async def schedule(*args, **kwargs):
+        calls.append(args)
+        try:
+            yield make_obs(DummyTask(id=1, name="t1", duration=100), "2024-01-01T00:00:00", "2024-01-01T00:05:00")
+            await asyncio.Event().wait()
+        finally:
+            await _real_sleep(0.1)
+            closed.append(True)
+
+    scheduler = make_scheduler()
+    scheduler._scheduler.schedule = schedule
+    scheduler._schedule.get_current_observation = AsyncMock(return_value=None)
+    scheduler._initial_update_done = scheduler._need_update = True
+
+    async def short_sleep(t: float) -> None:
+        await _real_sleep(0.01)
+
+    with patch("pyobs.modules.robotic.scheduler.asyncio.sleep", short_sleep):
+        worker = asyncio.create_task(scheduler._schedule_worker())
+        while not calls:
+            await _real_sleep(0.01)
+        await _real_sleep(0.05)
+        worker.cancel()
+        await asyncio.wait([worker], timeout=5)
+
+    assert worker.cancelled()
+    assert closed == [True]
+
+
+@pytest.mark.asyncio
+async def test_unchanged_tasks_do_not_drop_requested_update() -> None:
+    task = DummyTask(id=1, name="t1", duration=100)
+    scheduler = make_scheduler()
+    scheduler._task_archive.get_schedulable_tasks = AsyncMock(return_value=[task])
+    scheduler._task_archive.get_projects = AsyncMock(return_value=[])
+    scheduler._tasks = [task]
+    await scheduler.run()
+    await scheduler._update_schedule()
     assert scheduler._need_update is True
 
 

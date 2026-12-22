@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator
+import pickle
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from contextlib import aclosing
 from typing import TYPE_CHECKING, Any
 
 import astropy.units as u
@@ -15,7 +17,7 @@ from pyobs.robotic.storage.observationarchive import ObservationArchive
 from pyobs.utils.time import Time
 
 from . import DataProvider
-from ._executor import run_cpu_bound
+from ._process import run_in_process
 from .constraints import Constraint
 from .observationarchiveevolution import ObservationArchiveEvolution
 from .observingperiod import ObservingMode
@@ -24,14 +26,17 @@ from .taskscheduler import TaskScheduler
 if TYPE_CHECKING:
     from pyobs.robotic import Observation, Project, Task
 
+    from .targets import Target
+
 
 log = logging.getLogger(__name__)
+
+# (index of task, start, end, priority, target) of a scheduled task, as sent back from the scheduler process
+ScheduledTask = tuple[int, Time, Time, float | None, "Target | None"]
 
 
 class OnDemandScheduler(TaskScheduler):
     """Scheduler based on merits."""
-
-    __module__ = "pyobs.modules.robotic"
 
     def __init__(
         self,
@@ -72,19 +77,66 @@ class OnDemandScheduler(TaskScheduler):
         start: Time,
         end: Time,
         instrument_capabilities: InstrumentCapabilities | None = None,
-    ) -> AsyncIterator[Observation]:
+    ) -> AsyncGenerator[Observation, None]:
+        from pyobs.robotic import Observation
+
         if self._observer is None:
             raise RuntimeError("No observer given.")
 
+        # clear abort event for this run
+        self._abort.clear()
+
+        # leave out tasks that cannot be sent to the process
+        pickled = {i: p for i, task in enumerate(tasks) if (p := await self._pickle_task(task)) is not None}
+
         archive = ObservationArchiveEvolution(self._observer, self._obs_archive, mode=self._mode)
         data = DataProvider(self._observer, archive)
-        projects_dict = {project.code: project for project in projects}
 
-        # prefetch historical observations on the main loop (the only place aiohttp session works),
-        # then freeze to prevent any lazy archive fetches from the worker thread
+        # prefetch historical observations here, since the process has no access to the archive, and
+        # freeze to prevent any lazy archive fetches
         night = data.night(start)
-        await data.archive.prefetch(tasks, start, night)
+        await data.archive.prefetch([tasks[i] for i in pickled], start, night)
         data.archive.freeze()
+
+        # calculate schedule in separate process
+        process = run_in_process(
+            _calculate_in_process,
+            type(self),
+            {"twilight": self._twilight, "mode": self._mode, "constraints": self._global_constraints},
+            pickled,
+            projects,
+            start,
+            end,
+            data,
+            instrument_capabilities,
+            abort=self._abort,
+        )
+        async with aclosing(process) as scheduled_tasks:
+            async for index, task_start, task_end, priority, target in scheduled_tasks:
+                yield Observation(task=tasks[index], start=task_start, end=task_end, priority=priority, target=target)
+
+    @staticmethod
+    async def _pickle_task(task: Task) -> bytes | None:
+        """Prepares a task for the scheduler process, returns None if that's not possible."""
+        try:
+            if task.static_target is not None:
+                await task.static_target.prepare()
+            return pickle.dumps(task)
+        except Exception as e:
+            log.error("Cannot schedule task %s (%s), skipping it: %s: %s", task.name, task.id, type(e).__name__, e)
+            return None
+
+    async def calculate(
+        self,
+        tasks: list[Task],
+        projects: list[Project],
+        start: Time,
+        end: Time,
+        data: DataProvider,
+        instrument_capabilities: InstrumentCapabilities | None = None,
+    ) -> AsyncIterator[Observation]:
+        """Calculates the schedule. Blocks the event loop, so schedule() runs it in another process."""
+        projects_dict = {project.code: project for project in projects}
 
         # schedule from start to end
         async for task in self.schedule_in_interval(
@@ -328,9 +380,7 @@ class OnDemandScheduler(TaskScheduler):
             return None, 0.0
 
         # evaluate all merit functions at given time
-        merits = await run_cpu_bound(
-            self.evaluate_constraints_and_merits, tasks, projects, start, end, data, instrument_capabilities
-        )
+        merits = await self.evaluate_constraints_and_merits(tasks, projects, start, end, data, instrument_capabilities)
 
         # find max one
         idx = np.argmax(merits)
@@ -357,8 +407,8 @@ class OnDemandScheduler(TaskScheduler):
         while t < start + TimeDelta(
             task.estimate_duration(time=start, instrument_capabilities=instrument_capabilities) * u.second
         ):
-            merits = await run_cpu_bound(
-                self.evaluate_constraints_and_merits, other_tasks, projects, t, end, data, instrument_capabilities
+            merits = await self.evaluate_constraints_and_merits(
+                other_tasks, projects, t, end, data, instrument_capabilities
             )
             for i, m in enumerate(merits):
                 if m > merit:
@@ -384,14 +434,8 @@ class OnDemandScheduler(TaskScheduler):
 
         # evaluate merit of better_task at new start time
         merit = (
-            await run_cpu_bound(
-                self.evaluate_constraints_and_merits,
-                [better_task],
-                projects,
-                better_start,
-                end,
-                data,
-                instrument_capabilities,
+            await self.evaluate_constraints_and_merits(
+                [better_task], projects, better_start, end, data, instrument_capabilities
             )
         )[0]
 
@@ -400,6 +444,37 @@ class OnDemandScheduler(TaskScheduler):
             return better_start
         else:
             return None
+
+
+async def _calculate_in_process(
+    emit: Callable[[ScheduledTask], None],
+    scheduler_class: type[OnDemandScheduler],
+    config: dict[str, Any],
+    pickled_tasks: dict[int, bytes],
+    projects: list[Project],
+    start: Time,
+    end: Time,
+    data: DataProvider,
+    instrument_capabilities: InstrumentCapabilities | None,
+) -> None:
+    """Calculates the schedule, run in a separate process."""
+    tasks: list[Task] = []
+    indices: dict[int, int] = {}
+    for index, pickled in pickled_tasks.items():
+        try:
+            task = pickle.loads(pickled)
+        except Exception as e:
+            log.error("Cannot load task #%d in scheduler process, skipping it: %s: %s", index, type(e).__name__, e)
+            continue
+        tasks.append(task)
+        # tasks may have no or the same IDs, so identify them by object
+        indices[id(task)] = index
+
+    scheduler = scheduler_class(**config)
+    async for obs in scheduler.calculate(
+        tasks, projects, start, end, data, instrument_capabilities=instrument_capabilities
+    ):
+        emit((indices[id(obs.task)], obs.start, obs.end, obs.priority, obs.target))
 
 
 __all__ = ["OnDemandScheduler"]

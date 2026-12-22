@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import multiprocessing as mp
-import queue
-import traceback
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, Callable
+from contextlib import aclosing
 from typing import TYPE_CHECKING, Any
 
 import astroplan
@@ -17,6 +15,7 @@ from pyobs.object import Object
 from pyobs.robotic.instruments import InstrumentCapabilities
 from pyobs.utils.time import Time
 
+from ._process import run_in_process
 from .targets import SiderealTarget
 from .taskscheduler import TaskScheduler
 
@@ -57,7 +56,7 @@ class AstroplanScheduler(TaskScheduler):
         start: Time,
         end: Time,
         instrument_capabilities: InstrumentCapabilities | None = None,
-    ) -> AsyncIterator[Observation]:
+    ) -> AsyncGenerator[Observation, None]:
         # instrument_capabilities: accepted for TaskScheduler interface consistency, unused --
         # this scheduler reads the stored Task.duration field rather than calling
         # estimate_duration() live (see specs/plans/2026-09-01-instrument-capability-duration-estimates.md
@@ -144,48 +143,23 @@ class AstroplanScheduler(TaskScheduler):
     ) -> list[ScheduledBlock]:
 
         # run actual scheduler in separate process and wait for it
-        queue_out: mp.Queue[tuple[str, Any]] = mp.Queue()
-        p = mp.Process(target=self._schedule_process, args=(blocks, start, end, constraints, self.observer, queue_out))
-        p.start()
-
-        # wait for result, polling the queue: the process only finishes when the queue is drained, and a
-        # blocking get() would hang forever if the process dies without sending anything
-        while True:
-            if abort.is_set():
-                p.kill()
-                return []
-            try:
-                status, result = queue_out.get_nowait()
-                break
-            except queue.Empty:
-                pass
-            if not p.is_alive():
-                # anything put before exit has been flushed to the pipe by now
-                try:
-                    status, result = queue_out.get_nowait()
-                    break
-                except queue.Empty:
-                    raise RuntimeError(f"Scheduler process exited with code {p.exitcode} without sending a result.")
-            await asyncio.sleep(0.1)
-
-        loop = asyncio.get_running_loop()
-        await loop.run_in_executor(None, p.join)
-
-        if status == "error":
-            raise RuntimeError(f"Scheduler process failed:\n{result}")
-        scheduled_blocks: list[ScheduledBlock] = result
+        scheduled_blocks: list[ScheduledBlock] = []
+        process = run_in_process(self._schedule_process, blocks, start, end, constraints, self.observer, abort=abort)
+        async with aclosing(process) as results:
+            async for result in results:
+                scheduled_blocks = result
         return scheduled_blocks
 
     @staticmethod
     def _schedule_process(
+        emit: Callable[[list[ScheduledBlock]], None],
         blocks: list[ObservingBlock],
         start: Time,
         end: Time,
         constraints: list[Any],
         observer: Any,
-        queue_out: mp.Queue[tuple[str, Any]],
     ) -> None:
-        """Actually do the scheduling, usually run in a separate process.
+        """Actually do the scheduling, run in a separate process.
 
         Only plain (name, start, end) tuples are sent back, since the result is pickled and blocks may
         reference objects that can't be pickled.
@@ -194,26 +168,22 @@ class AstroplanScheduler(TaskScheduler):
         # log it
         log.info("Calculating schedule for %d schedulable block(s) starting at %s...", len(blocks), start)
 
+        # we don't need any transitions
+        transitioner = astroplan.Transitioner()
+
+        # create scheduler
+        scheduler = astroplan.PriorityScheduler(constraints, observer, transitioner=transitioner)
+
+        # run scheduler
+        logging.disable(logging.WARNING)
         try:
-            # we don't need any transitions
-            transitioner = astroplan.Transitioner()
+            time_range = astroplan.Schedule(start, end)
+            schedule = scheduler(blocks, time_range)
+        finally:
+            logging.disable(logging.NOTSET)
 
-            # create scheduler
-            scheduler = astroplan.PriorityScheduler(constraints, observer, transitioner=transitioner)
-
-            # run scheduler
-            logging.disable(logging.WARNING)
-            try:
-                time_range = astroplan.Schedule(start, end)
-                schedule = scheduler(blocks, time_range)
-            finally:
-                logging.disable(logging.NOTSET)
-
-            # put scheduled blocks in queue
-            queue_out.put(("ok", [(b.name, b.start_time, b.end_time) for b in schedule.scheduled_blocks]))
-
-        except Exception:
-            queue_out.put(("error", traceback.format_exc()))
+        # send scheduled blocks
+        emit([(b.name, b.start_time, b.end_time) for b in schedule.scheduled_blocks])
 
     async def _convert_blocks(self, blocks: list[ScheduledBlock], tasks: list[Task]) -> ObservationList:
         from pyobs.robotic import Observation, ObservationList

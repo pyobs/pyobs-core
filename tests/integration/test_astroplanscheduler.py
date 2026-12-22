@@ -5,7 +5,6 @@ import os
 import threading
 from collections.abc import AsyncIterator
 from typing import Any
-from unittest.mock import patch
 
 import pytest
 
@@ -90,6 +89,10 @@ def _exit_silently(*args: Any) -> None:
     os._exit(0)
 
 
+def _fail(*args: Any) -> None:
+    raise ValueError("boom")
+
+
 @pytest.mark.asyncio
 @pytest.mark.integration
 async def test_scheduler_process_exiting_without_result_raises(
@@ -104,12 +107,14 @@ async def test_scheduler_process_exiting_without_result_raises(
 
 @pytest.mark.asyncio
 @pytest.mark.integration
-async def test_scheduler_process_error_is_raised(scheduler: AstroplanScheduler) -> None:
+async def test_scheduler_process_error_is_raised(
+    scheduler: AstroplanScheduler, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """An exception in the scheduler process is raised in the caller."""
+    monkeypatch.setattr(AstroplanScheduler, "_schedule_process", staticmethod(_fail))
     task = make_task("betelgeuse", BETELGEUSE)
-    with patch("astroplan.PriorityScheduler.__call__", side_effect=ValueError("boom")):
-        with pytest.raises(RuntimeError, match="boom"):
-            [obs async for obs in asyncio_timeout(scheduler.schedule([task], [], START, END))]
+    with pytest.raises(RuntimeError, match="boom"):
+        [obs async for obs in asyncio_timeout(scheduler.schedule([task], [], START, END))]
 
 
 async def asyncio_timeout(it: AsyncIterator[Any], timeout: float = 60.0) -> AsyncIterator[Any]:

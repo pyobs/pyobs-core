@@ -453,6 +453,6 @@ Implementation plans, checklist-style. Newest at the bottom.
   `RotationState.position`, `BrotAltAzDerotatorTelescope`, Gemini fixes. **implemented, MONET configs and on-sky check open** (Repos: pyobs-core,
   pyobs-brot, pyobs-gemini)
 - [2026-12-22-scheduler-process.md](2026-12-22-scheduler-process.md): run `OnDemandScheduler` in its own process, with a
-  helper shared with `AstroplanScheduler`, since its thread starves the event loop of the GIL. **implemented, not
-  released**
+  helper shared with `AstroplanScheduler`, since its thread starves the event loop of the GIL. **implemented,
+  released in 2.53.0**
   (Repos: pyobs-core)

@@ -9,6 +9,13 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+## [2.53.1] - 2026-12-22
+
+### Fixed
+
+- `WeatherAwareMixin` gives up a `park()` after 10 minutes and tries again. A `park()` that never returned
+  blocked all later bad weather handling.
+
 ## [2.53.0] - 2026-12-22
 
 ### Added

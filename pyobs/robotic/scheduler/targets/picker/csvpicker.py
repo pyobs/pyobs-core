@@ -44,6 +44,15 @@ class CsvPicker(Picker):
         self._coords = SkyCoord(ra=ras * u.deg, dec=df[self.dec_col].values.astype(float) * u.deg)
         return True
 
+    async def prepare(self) -> None:
+        """Load catalogue once.
+
+        Raises:
+            ValueError: If the file could not be loaded.
+        """
+        if self._coords is None and not await self._load():
+            raise ValueError(f"Could not load targets from {self.csv}.")
+
     async def __call__(self, time: Time, task: Task, data: DataProvider) -> Target | None:
         from pyobs.robotic.scheduler.targets import SiderealTarget
 

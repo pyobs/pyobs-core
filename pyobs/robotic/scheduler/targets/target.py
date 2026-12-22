@@ -24,5 +24,8 @@ class Target(PolymorphicBaseModel, metaclass=ABCMeta):
     @abc.abstractmethod
     def coordinates(self, time: Time) -> SkyCoord: ...
 
+    async def prepare(self) -> None:
+        """Called before every calculation of a schedule, while comm and VFS are available."""
+
 
 __all__ = ["Target"]

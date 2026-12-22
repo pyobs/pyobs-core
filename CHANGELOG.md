@@ -13,8 +13,19 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 - `InfluxPublisher` takes an optional `fields` list to write only those values.
 
+### Changed
+
+- `OnDemandScheduler` calculates the schedule in its own process, so that the event loop of the module no longer stalls.
+  **Constraints, merits and pickers of other packages have no `comm` and `vfs` while a schedule is calculated**, and must be
+  picklable. A task that cannot be pickled is skipped with an error. Pickers can load data in the new method `prepare()`.
+- `AstroplanScheduler` starts its process with `spawn` instead of `fork`.
+- A new update stops a running schedule calculation immediately.
+
 ### Fixed
 
+- The `Scheduler` module no longer hangs on shutdown if it is stopped while calculating a schedule.
+- A requested schedule update is no longer lost if the task list is updated at the same time.
+- The messages of `trace_stalls` contain the module name.
 - `CsvPicker` with `ra_unit: "hour"` evaluated constraints at the wrong position, since it used the RA in hours as
   degrees. Only the returned target had the correct RA.
 

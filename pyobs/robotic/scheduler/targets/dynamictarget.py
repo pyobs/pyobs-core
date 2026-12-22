@@ -23,6 +23,9 @@ class DynamicTarget(Target):
 
     model_config = ConfigDict(frozen=False)
 
+    async def prepare(self) -> None:
+        await self.picker.prepare()
+
     async def resolve(self, time: Time, task: Task, data: DataProvider) -> Target | None:
         """Pick the best available target given current conditions. For static targets this will just be itself."""
         self._target = await self.picker(time, task, data)

@@ -11,6 +11,12 @@ Kept the original wrong hypothesis below (struck through in spirit, not deleted)
 reasoning for why `ProcessPoolExecutor` isn't a drop-in swap is still valid background for a
 related, separate concern -- just not the mechanism behind *this* incident.
 
+**Update 2026-12-22:** GIL contention from the worker thread is confirmed as a second, separate cause. `trace_stalls` gave
+135 stack dumps for one run on MONET/N: the event loop was in ordinary calls (mostly SSL reads and `select`), while the
+`pyobs-scheduler` thread was nearly always inside astropy. The calculation therefore runs in its own process now, and
+`run_cpu_bound` is gone, see [2026-12-22-scheduler-process.md](../plans/2026-12-22-scheduler-process.md). The sections on
+`ProcessPoolExecutor` below describe the code before that.
+
 ## Symptom
 
 ```

@@ -308,6 +308,10 @@ task's own constraints. Note that global constraints are only supported by
 :class:`~pyobs.robotic.scheduler.OnDemandScheduler` — :class:`~pyobs.robotic.scheduler.AstroplanScheduler`
 applies only per-task constraints.
 
+Both schedulers calculate in a separate process. Custom constraints, merits, and pickers must therefore be picklable, and
+have no ``comm`` and ``vfs`` while a schedule is calculated. A picker that needs to load data does so in ``prepare()``,
+which is called before.
+
 
 
 .. list-table::

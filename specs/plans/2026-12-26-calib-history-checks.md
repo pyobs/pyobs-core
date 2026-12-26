@@ -158,6 +158,12 @@ open wheel nights:
 
 Only if one of them separates the bad nights clearly, write a plan for it.
 
+**Added 2026-12-27: local changes, e.g. new dust.** Independent of the above. Each master flat is divided by the latest
+earlier one of the same filter and binning, large scales are removed, and the strongest change is reported with its
+position (`flat_history_limits`, percent per instrument). Report only, since dust does not make a flat bad. The corners
+are given separately: on MONET/N the edge of the vignetting moved by up to 10 % between Dec 21 and 25, while the rest
+changed by at most 0.2 % **[m]**.
+
 ## Cost
 
 Per checked master one list query and up to 10 header requests, no image downloads. For about 7 bias and dark masters

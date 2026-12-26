@@ -50,6 +50,7 @@ class PyobsArchiveFrameInfoDict(TypedDict):
     binning: str
     url: str
     EXPTIME: NotRequired[float]
+    invalid_reason: NotRequired[str]
 
 
 class PyobsArchiveFrameInfo(FrameInfo):
@@ -65,6 +66,8 @@ class PyobsArchiveFrameInfo(FrameInfo):
         self.binning = int(self.info["binning"][0])
         self.url = self.info["url"]
         self.exptime = self.info.get("EXPTIME")
+        # not sent by archives without the valid flag
+        self.invalid_reason = self.info.get("invalid_reason") or ""
 
 
 class PyobsArchive(Archive):
@@ -243,6 +246,19 @@ class PyobsArchive(Archive):
                         log.error("Could not fetch headers for %s.", info.filename)
                         headers.append({})
         return headers
+
+    async def set_invalid(self, info: FrameInfo, reason: str) -> bool:
+        url = urllib.parse.urljoin(self.url, "frames/validity/")
+        # the archive stores at most 100 characters
+        data = {"ids": [info.id], "valid": False, "reason": reason[:100]}
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.post(url, json=data, headers=self._headers, timeout=self._timeout) as response:
+                    if response.status != 200:
+                        raise ArchiveError(f"Could not set frame invalid at {url}: HTTP {response.status}")
+        except (aiohttp.ClientError, TimeoutError) as e:
+            raise ArchiveError(f"Could not reach archive at {url}: {e}") from e
+        return True
 
     async def upload_frames(self, images: list[Image]) -> None:
         url = urllib.parse.urljoin(self.url, "frames/create/")

@@ -11,6 +11,12 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ### Added
 
+- `Reduction` checks the median level of raw bias, dark and flat frames before combining them. Bad frames are left out of the master and, by default (`flag_invalid_frames`), **marked invalid in the archive** (`Archive.set_invalid`). Flats are only checked for instruments listed in `flat_limits`. New progress event `RawFrameRejected`.
+
+## [2.54.0] - 2026-12-22
+
+### Added
+
 - `pyobs.utils.parallel.run_abortable()` runs an action until it is done, gets aborted or times out.
 
 ## [2.53.1] - 2026-12-22

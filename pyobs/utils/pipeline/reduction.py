@@ -8,6 +8,9 @@ import os.path
 import statistics
 from typing import Any
 
+import astropy.units as u
+import numpy as np
+
 from pyobs.images import Image
 from pyobs.images.meta import CalibrationFailed
 from pyobs.object import get_object
@@ -16,8 +19,19 @@ from pyobs.utils.enums import ImageType
 from pyobs.utils.exceptions import ArchiveError
 from pyobs.utils.exptime_grouping import group_by_exptime
 from pyobs.utils.fits import FilenameFormatter
+from pyobs.utils.time import Time
 
-from .frame_checks import frame_level, group_outliers, group_statistics, outside_limits
+from .frame_checks import (
+    FlatComparison,
+    HistoryReference,
+    HistoryResult,
+    compare_flats,
+    compare_with_history,
+    frame_level,
+    group_outliers,
+    group_statistics,
+    outside_limits,
+)
 from .pipeline import Pipeline
 from .progress import MasterCalibCreated, ProgressCallback, RawFrameRejected, ScienceFrameProcessed
 from .reduction_base import ReductionBase, ReductionResult
@@ -51,6 +65,9 @@ class Reduction(ReductionBase):
         flat_limits: dict[str, list[float]] | None = None,
         level_max_sigma: float = 5.0,
         level_min_offset: float = 20.0,
+        level_history_limits: dict[str, float] | None = None,
+        level_history_min_nights: int = 3,
+        flat_history_limits: dict[str, float] | None = None,
     ):
         """Creates a Reduction object for reducing a given observation period.
 
@@ -81,6 +98,14 @@ class Reduction(ReductionBase):
                 without an entry are not checked.
             level_max_sigma: A raw bias or dark fails if its median is more than this many robust sigma ...
             level_min_offset: ... and more than this many ADU away from the median of the frames of its master.
+            level_history_limits: Per instrument, how many ADU the median of a master bias or dark may differ from
+                that of other nights before it is reported as deviating. Instruments without an entry are not
+                checked. Nothing is marked invalid.
+            level_history_min_nights: Nights needed for that comparison.
+            flat_history_limits: Per instrument, by how many percent a master flat may change locally (e.g. from new
+                dust) compared with the latest earlier one of the same filter and binning, before it is reported as
+                deviating. Changes in the corners are only given in the message. Instruments without an entry are
+                not checked. Costs the download of one master per flat. Nothing is marked invalid.
 
         Both extensions are as large as the image data, so a 4096x4096 file grows from ~64 MB to ~150 MB
         uncompressed. With either one on, the archive must accept such uploads (nginx client_max_body_size).
@@ -101,6 +126,9 @@ class Reduction(ReductionBase):
         self._flat_limits = flat_limits or {}
         self._level_max_sigma = level_max_sigma
         self._level_min_offset = level_min_offset
+        self._level_history_limits = level_history_limits or {}
+        self._level_history_min_nights = level_history_min_nights
+        self._flat_history_limits = flat_history_limits or {}
         for name, limits in self._flat_limits.items():
             if len(limits) != 2 or limits[0] >= limits[1]:
                 raise ValueError(f"flat_limits for {name} must be [low, high] with low < high.")
@@ -156,6 +184,33 @@ class Reduction(ReductionBase):
                 name,
             )
         self._master_names.add(name)
+
+        # the level of a bias or dark, stored so that later nights can compare with it without downloading the frame
+        level: float | None = None
+        history: HistoryResult | FlatComparison | None = None
+        check: str | None = None
+        if image_type in (ImageType.BIAS, ImageType.DARK) and calib.safe_data is not None:
+            level = float(np.median(calib.data))
+            calib.header["L1LEVEL"] = (level, "Median of master [ADU]")
+
+        # comparison with other nights, which must never keep a master from being stored
+        try:
+            if image_type == ImageType.SKYFLAT:
+                if instrument in self._flat_history_limits:
+                    history = await self._check_flat(calib, instrument, binning, filter_name)
+                    check = "not checked, no earlier flat" if history is None else str(history)
+            elif level is not None and instrument in self._level_history_limits:
+                if image_type != ImageType.DARK or exptime is not None:
+                    history = await self._check_history(calib, level, image_type, instrument, binning, exptime)
+                    check = str(history)
+        except Exception:
+            log.exception("Could not compare %s with other nights.", name)
+            check = "not checked, comparison failed"
+        if check is not None:
+            log.log(
+                logging.WARNING if history is not None and history.deviates else logging.INFO, "%s: %s", name, check
+            )
+
         to_store = self._prepare_for_storage(calib)
 
         if self._store_local:
@@ -174,8 +229,96 @@ class Reduction(ReductionBase):
                 filter_name=filter_name,
                 filename=calib.header["FNAME"],
                 exptime=exptime,
+                level=level,
+                check=check,
+                deviates=history is not None and history.deviates,
             )
         )
+
+    async def _check_history(
+        self,
+        calib: Image,
+        level: float,
+        image_type: ImageType,
+        instrument: str,
+        binning: str,
+        exptime: float | None,
+    ) -> HistoryResult:
+        """Compares a master bias or dark with those of the 30 days before and after it."""
+        night = str(calib.header["DAY-OBS"])[:10]
+        date_obs = Time(calib.header["DATE-OBS"])
+        infos = await self._archive.list_frames(
+            start=date_obs - 30 * u.day,
+            end=date_obs + 30 * u.day,
+            image_type=image_type,
+            instrument=instrument,
+            binning=binning,
+            rlevel=1,
+        )
+        headers = await self._archive.download_headers(infos)
+
+        # a change of these starts a new history
+        keys = ["DET-GAIN", "DET-RON"] + (["DET-TSET"] if image_type == ImageType.DARK else [])
+        references = []
+        for info, header in zip(infos, headers):
+            if "L1LEVEL" not in header or "DAY-OBS" not in header:
+                continue
+            if any(k in header and k in calib.header and float(header[k]) != float(calib.header[k]) for k in keys):
+                continue
+            if "DATASEC" in header and "DATASEC" in calib.header and header["DATASEC"] != calib.header["DATASEC"]:
+                continue
+            references.append(
+                HistoryReference(
+                    night=str(header["DAY-OBS"])[:10],
+                    level=float(header["L1LEVEL"]),
+                    exptime=float(header["EXPTIME"]) if image_type == ImageType.DARK else None,
+                    reviewed=bool(info.invalid_reason),
+                )
+            )
+
+        return compare_with_history(
+            level,
+            night,
+            references,
+            self._level_history_limits[instrument],
+            exptime=exptime,
+            min_nights=self._level_history_min_nights,
+        )
+
+    async def _check_flat(
+        self, calib: Image, instrument: str, binning: str, filter_name: str | None
+    ) -> FlatComparison | None:
+        """Compares a master flat with the latest one of the 30 days before it, None if there is none."""
+        night = str(calib.header["DAY-OBS"])[:10]
+        date_obs = Time(calib.header["DATE-OBS"])
+        infos = await self._archive.list_frames(
+            start=date_obs - 30 * u.day,
+            end=date_obs,
+            image_type=ImageType.SKYFLAT,
+            instrument=instrument,
+            binning=binning,
+            filter_name=filter_name,
+            rlevel=1,
+        )
+        for info in sorted(infos, key=lambda i: Time(i.dateobs), reverse=True):
+            header = (await self._archive.download_headers([info]))[0]
+            # not the master of an earlier run of this night, and only with the same readout window
+            if str(header.get("DAY-OBS", ""))[:10] in ("", night) or header.get("DATASEC") != calib.header.get(
+                "DATASEC"
+            ):
+                continue
+            images = await self._archive.download_frames([info])
+            if not images or images[0].safe_data is None or images[0].data.shape != calib.data.shape:
+                continue
+            return await asyncio.get_running_loop().run_in_executor(
+                None,
+                compare_flats,
+                calib.data,
+                images[0].data,
+                self._flat_history_limits[instrument],
+                str(info.filename),
+            )
+        return None
 
     async def _download_checked(
         self,

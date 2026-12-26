@@ -19,6 +19,12 @@ class MasterCalibCreated:
     exptime: float | None = None
     """The dark's exposure time in seconds, for a per-exptime DARK master. None for BIAS/SKYFLAT
     and for a DARK master created before per-exptime grouping existed."""
+    level: float | None = None
+    """Median of a master BIAS or DARK in ADU."""
+    check: str | None = None
+    """Result of the comparison with other nights, None if not configured."""
+    deviates: bool = False
+    """The master differs from those of other nights by more than the configured limit."""
 
 
 @dataclass

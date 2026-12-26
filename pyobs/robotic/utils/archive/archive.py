@@ -67,6 +67,10 @@ class Archive(PolymorphicBaseModel, metaclass=ABCMeta):
     @abstractmethod
     async def download_frames(self, frames: list[FrameInfo]) -> list[Image]: ...
 
+    async def download_headers(self, infos: list[Any]) -> list[dict[str, Any]]:
+        """Returns the FITS headers of the given frames, without their data."""
+        raise NotImplementedError
+
     async def upload_frames(self, frames: list[Image]) -> None:
         raise NotImplementedError
 

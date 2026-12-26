@@ -415,3 +415,38 @@ async def test_upload_frames_raises_when_created_zero_without_errors(mocker) -> 
 
     with pytest.raises(ValueError):
         await archive.upload_frames([image])
+
+
+# ── set_invalid ──────────────────────────────────────────────────────────────
+
+
+def test_frame_info_reads_invalid_reason() -> None:
+    assert PyobsArchiveFrameInfo(make_frame_dict()).invalid_reason == ""
+    assert PyobsArchiveFrameInfo({**make_frame_dict(), "invalid_reason": "ok"}).invalid_reason == "ok"
+
+
+@pytest.mark.asyncio
+async def test_set_invalid_posts_id_and_reason(mocker) -> None:
+    post = mocker.patch("aiohttp.ClientSession.post", return_value=MockResponse(json={"changed": 1}))
+
+    assert await make_archive().set_invalid(PyobsArchiveFrameInfo(make_frame_dict(id=7)), "x" * 200) is True
+
+    assert post.call_args.args[0] == "http://archive.example/frames/validity/"
+    assert post.call_args.kwargs["json"] == {"ids": [7], "valid": False, "reason": "x" * 100}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [403, 404])
+async def test_set_invalid_raises_on_non_200(mocker, status: int) -> None:
+    mocker.patch("aiohttp.ClientSession.post", return_value=MockResponse(status=status))
+
+    with pytest.raises(ArchiveError, match=f"HTTP {status}"):
+        await make_archive().set_invalid(PyobsArchiveFrameInfo(make_frame_dict()), "bad")
+
+
+@pytest.mark.asyncio
+async def test_set_invalid_raises_on_timeout(mocker) -> None:
+    mocker.patch("aiohttp.ClientSession.post", side_effect=TimeoutError)
+
+    with pytest.raises(ArchiveError):
+        await make_archive().set_invalid(PyobsArchiveFrameInfo(make_frame_dict()), "bad")

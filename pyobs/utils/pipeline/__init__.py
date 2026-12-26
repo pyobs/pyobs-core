@@ -1,5 +1,11 @@
 from .pipeline import Pipeline
-from .progress import MasterCalibCreated, ProgressCallback, ProgressEvent, ScienceFrameProcessed
+from .progress import (
+    MasterCalibCreated,
+    ProgressCallback,
+    ProgressEvent,
+    RawFrameRejected,
+    ScienceFrameProcessed,
+)
 from .reduction import Reduction
 from .reduction_base import ReductionBase, ReductionResult
 
@@ -9,6 +15,7 @@ __all__ = [
     "ReductionResult",
     "Pipeline",
     "MasterCalibCreated",
+    "RawFrameRejected",
     "ScienceFrameProcessed",
     "ProgressEvent",
     "ProgressCallback",

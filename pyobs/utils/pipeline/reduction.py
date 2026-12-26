@@ -25,14 +25,10 @@ from .reduction_base import ReductionBase, ReductionResult
 log = logging.getLogger(__name__)
 
 
-# Includes an exptime component (rendered without a trailing ".0" -- see
-# FilenameFormatter._format_exptime) so per-exptime DARK masters (see #832) don't collide on
-# filename; harmless for BIAS/SKYFLAT, which each still produce a single master per
-# instrument/binning[/filter] as before. This changed the on-disk filename for every master
-# calibration frame, BIAS/SKYFLAT included -- existing archives keep their old-pattern masters
-# under their original filenames, but reduction runs from here on write the new pattern.
+# Only darks carry their exposure time: there is one master per exposure time (see #832), while the exposure time of a
+# master bias or flat is that of its first raw frame and would change the name when that frame is left out.
 FILENAME = (
-    "{SITEID}{TELID}-{INSTRUME}-{DAY-OBS|date:}-{IMAGETYP}-{EXPTIME|exptime}-{XBINNING}x{YBINNING}{FILTER|filter}.fits"
+    "{SITEID}{TELID}-{INSTRUME}-{DAY-OBS|date:}-{IMAGETYP}{EXPTIME|darktime}-{XBINNING}x{YBINNING}{FILTER|filter}.fits"
 )
 
 
@@ -109,6 +105,7 @@ class Reduction(ReductionBase):
             if len(limits) != 2 or limits[0] >= limits[1]:
                 raise ValueError(f"flat_limits for {name} must be [low, high] with low < high.")
         self._instruments_without_limits: set[str] = set()
+        self._master_names: set[str] = set()
 
         # make sure the local output directory exists
         if self._store_local:
@@ -151,6 +148,14 @@ class Reduction(ReductionBase):
         master calibration frame. Shared by _create_master_calib (BIAS/SKYFLAT, one master) and
         _create_master_darks (DARK, one master per exptime group)."""
         calib.format_filename(self._fmt_calib)
+        name = calib.header["FNAME"]
+        if name in self._master_names:
+            log.error(
+                "Two master frames of this run are named %s, the second one overwrites the first. "
+                "filenames_calib must tell them apart, e.g. with {EXPTIME|darktime}.",
+                name,
+            )
+        self._master_names.add(name)
         to_store = self._prepare_for_storage(calib)
 
         if self._store_local:

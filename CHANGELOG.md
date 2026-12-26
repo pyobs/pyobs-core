@@ -9,6 +9,10 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Fixed
+
+- Master calibration filenames: new `FilenameFormatter` function `darktime` (`-60` or `-7p5` for darks, empty otherwise), used by `Reduction`'s default `filenames_calib`. **Master filenames change** for sites using the default. A configured pattern without the exposure time lets the dark masters of a night overwrite each other; `Reduction` now logs an error for that.
+
 ### Added
 
 - `Reduction` checks the median level of raw bias, dark and flat frames before combining them. Bad frames are left out of the master and, by default (`flag_invalid_frames`), **marked invalid in the archive** (`Archive.set_invalid`). Flats are only checked for instruments listed in `flat_limits`. New progress event `RawFrameRejected`.

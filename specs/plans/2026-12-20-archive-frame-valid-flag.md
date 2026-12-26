@@ -172,6 +172,8 @@ Superseded by [2026-12-26-auto-check-raw-calibs.md](2026-12-26-auto-check-raw-ca
 
 ## Phase 3, later: compare with previous nights (pyobs-core, pyobs-pipeline)
 
+Superseded by [2026-12-26-calib-history-checks.md](2026-12-26-calib-history-checks.md).
+
 Needs phases 1 and 2 and some weeks of data. Thresholds below are guesses **[i]**, to be set by replaying archived
 nights. The nights with the open filter wheel are the known bad case the flat checks should find.
 

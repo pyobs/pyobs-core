@@ -728,3 +728,34 @@ async def test_flat_limits(tmp_path: Path, limits: dict[str, list[float]] | None
 def test_flat_limits_must_be_ordered(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         Reduction(archive=LocalArchive(root=str(tmp_path)), pipeline=Pipeline(steps=[]), flat_limits={"cam1": [5, 1]})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "pattern, files, collides",
+    [(None, 2, False), ("{IMAGETYP}-{XBINNING}x{YBINNING}.fits", 1, True)],
+)
+async def test_dark_masters_of_two_exptimes(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, pattern: str | None, files: int, collides: bool
+) -> None:
+    in_dir = tmp_path / "in"
+    in_dir.mkdir()
+    for i in range(3):
+        write_fits(in_dir / f"bias{i}.fits", **make_frame_headers(image_type="bias", fname=f"bias{i}.fits"))
+        for exptime in (60.0, 300.0):
+            name = f"dark{exptime:.0f}_{i}.fits"
+            write_fits(in_dir / name, **make_frame_headers(image_type="dark", fname=name, exptime=exptime))
+
+    kwargs = {} if pattern is None else {"filenames_calib": pattern}
+    reduction = Reduction(
+        archive=LocalArchive(root=str(in_dir)),
+        pipeline=Pipeline(steps=[]),
+        output=str(tmp_path / "out"),
+        calib_science=False,
+        **kwargs,
+    )
+    await reduction._create_master_calib("2024-01-01", "cam1", ImageType.BIAS, "1x1")
+    await reduction._create_master_darks("2024-01-01", "cam1", "1x1")
+
+    assert len(list((tmp_path / "out").glob("*dark*"))) == files
+    assert ("overwrites the first" in caplog.text) is collides

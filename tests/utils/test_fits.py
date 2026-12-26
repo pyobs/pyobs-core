@@ -56,3 +56,15 @@ def test_time_from_header_local_timezone() -> None:
 def test_time_from_header_garbage() -> None:
     with pytest.raises(ValueError):
         time_from_header({"DATE-OBS": "yesterday"})
+
+
+@pytest.mark.parametrize(
+    "image_type, exptime, expected",
+    [("dark", 60.0, "-60"), ("DARK", 7.5, "-7p5"), ("dark", None, "-unknown"), ("skyflat", 0.5, ""), ("bias", 0.0, "")],
+)
+def test_format_darktime(image_type: str, exptime: float | None, expected: str) -> None:
+    hdr = fits.Header({"IMAGETYP": image_type})
+    if exptime is not None:
+        hdr["EXPTIME"] = exptime
+
+    assert FilenameFormatter("x{EXPTIME|darktime}")(hdr) == "x" + expected

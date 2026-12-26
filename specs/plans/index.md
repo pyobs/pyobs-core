@@ -459,3 +459,6 @@ Implementation plans, checklist-style. Newest at the bottom.
 - [2026-12-26-auto-check-raw-calibs.md](2026-12-26-auto-check-raw-calibs.md): phase 2 of the archive `valid` flag:
   `Reduction` checks the level of raw bias, dark and flat frames, drops outliers and sets them invalid in the archive.
   **proposed** (Repos: pyobs-core, pyobs-pipeline)
+- [2026-12-26-calib-history-checks.md](2026-12-26-calib-history-checks.md): phase 3 of the archive `valid` flag: compare the
+  level of master biases and darks with other nights, replay tool for flats, and distinct names for dark masters of
+  different exposure times. **proposed** (Repos: pyobs-core, pyobs-pipeline, pyobs-archive)

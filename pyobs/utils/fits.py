@@ -97,6 +97,7 @@ class FilenameFormatter:
             "string": self._format_string,
             "type": self._format_type,
             "exptime": self._format_exptime,
+            "darktime": self._format_darktime,
         }
 
     def _value(self, hdr: fits.Header, key: str) -> int | float | str:
@@ -313,6 +314,27 @@ class FilenameFormatter:
             return "unknown"
         value = float(self._value(hdr, key))
         return str(int(value)) if value == int(value) else str(value)
+
+    def _format_darktime(self, hdr: fits.Header, key: str) -> str:
+        """Formats the exposure time of a dark as a name component with leading dash, e.g. "-60" or "-7p5".
+
+        Empty for all other image types, "-unknown" for a dark without exposure time. No dots, since pyobs-archive up
+        to 2.2 cuts a name at the first one.
+
+        Args:
+            hdr: FITS header to take values from.
+            key: The name of the FITS header key to use.
+
+        Returns:
+            Formatted string.
+        """
+        if str(hdr.get("IMAGETYP", "")).lower() != "dark":
+            return ""
+        if key not in self.keys and key not in hdr:
+            return "-unknown"
+        value = round(float(self._value(hdr, key)), 3)
+        text = str(int(value)) if value == int(value) else str(value)
+        return "-" + text.replace(".", "p")
 
 
 def format_filename(hdr: fits.Header, fmt: str | list[str], keys: dict[str, Any] | None = None) -> str:

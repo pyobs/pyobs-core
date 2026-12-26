@@ -11,6 +11,16 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ### Added
 
+- `Reduction` writes the median of each master bias and dark into its header (`L1LEVEL`) and, for instruments listed in `level_history_limits`, compares it with the masters of other nights. Deviations are only reported (log and `MasterCalibCreated.check`/`deviates`), nothing is marked invalid.
+- `Reduction` compares master flats with the latest earlier one of the same filter and binning, for instruments listed in `flat_history_limits`, and reports local changes like new dust in the same way.
+- `scripts/replay_calib_history.py`, a read-only replay of that comparison on raw headers, to choose the limits.
+
+### Fixed
+
+- Master calibration filenames: new `FilenameFormatter` function `darktime` (`-60` or `-7p5` for darks, empty otherwise), used by `Reduction`'s default `filenames_calib`. **Master filenames change** for sites using the default. A configured pattern without the exposure time lets the dark masters of a night overwrite each other; `Reduction` now logs an error for that.
+
+### Added
+
 - `Reduction` checks the median level of raw bias, dark and flat frames before combining them. Bad frames are left out of the master and, by default (`flag_invalid_frames`), **marked invalid in the archive** (`Archive.set_invalid`). Flats are only checked for instruments listed in `flat_limits`. New progress event `RawFrameRejected`.
 
 ## [2.54.0] - 2026-12-22

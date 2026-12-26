@@ -728,3 +728,124 @@ async def test_flat_limits(tmp_path: Path, limits: dict[str, list[float]] | None
 def test_flat_limits_must_be_ordered(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         Reduction(archive=LocalArchive(root=str(tmp_path)), pipeline=Pipeline(steps=[]), flat_limits={"cam1": [5, 1]})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "pattern, files, collides",
+    [(None, 2, False), ("{IMAGETYP}-{XBINNING}x{YBINNING}.fits", 1, True)],
+)
+async def test_dark_masters_of_two_exptimes(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, pattern: str | None, files: int, collides: bool
+) -> None:
+    in_dir = tmp_path / "in"
+    in_dir.mkdir()
+    for i in range(3):
+        write_fits(in_dir / f"bias{i}.fits", **make_frame_headers(image_type="bias", fname=f"bias{i}.fits"))
+        for exptime in (60.0, 300.0):
+            name = f"dark{exptime:.0f}_{i}.fits"
+            write_fits(in_dir / name, **make_frame_headers(image_type="dark", fname=name, exptime=exptime))
+
+    kwargs = {} if pattern is None else {"filenames_calib": pattern}
+    reduction = Reduction(
+        archive=LocalArchive(root=str(in_dir)),
+        pipeline=Pipeline(steps=[]),
+        output=str(tmp_path / "out"),
+        calib_science=False,
+        **kwargs,
+    )
+    await reduction._create_master_calib("2024-01-01", "cam1", ImageType.BIAS, "1x1")
+    await reduction._create_master_darks("2024-01-01", "cam1", "1x1")
+
+    assert len(list((tmp_path / "out").glob("*dark*"))) == files
+    assert ("overwrites the first" in caplog.text) is collides
+
+
+# ── comparison of masters with other nights ─────────────────────────────────
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limits, expected", [({"cam1": 10.0}, True), (None, False)])
+async def test_master_level_is_stored_and_compared(
+    tmp_path: Path, limits: dict[str, float] | None, expected: bool
+) -> None:
+    in_dir = tmp_path / "in"
+    in_dir.mkdir()
+    for i in range(3):
+        image = Image(data=np.full((2, 2), 47.0))
+        headers = make_frame_headers(image_type="bias", fname=f"bias{i}.fits")
+        for key, value in headers.items():
+            image.header[key] = value
+        image.writeto(str(in_dir / f"bias{i}.fits"))
+    # master biases of three other nights, at 17 ADU
+    for day in (2, 3, 4):
+        name = f"master{day}.fits"
+        headers = make_frame_headers(
+            image_type="bias", fname=name, rlevel=1, date_obs=f"2024-01-0{day}T03:00:00.000", day_obs=f"2024-01-0{day}"
+        )
+        write_fits(in_dir / name, **headers, L1LEVEL=17.0)
+
+    events: list[ProgressEvent] = []
+    reduction = Reduction(
+        archive=LocalArchive(root=str(in_dir)),
+        pipeline=Pipeline(steps=[]),
+        output=str(tmp_path / "out"),
+        level_history_limits=limits,
+        progress_callback=events.append,
+    )
+    master = await reduction._create_master_calib("2024-01-01", "cam1", ImageType.BIAS, "1x1")
+
+    assert master is not None and master.header["L1LEVEL"] == 47.0
+    event = events[0]
+    assert isinstance(event, MasterCalibCreated)
+    assert (event.level, event.deviates) == (47.0, expected)
+    assert (event.check is None) is (limits is None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "days, limits, check, deviates",
+    [
+        # Jan 4 has the same dust, Jan 3 has not; Jan 5 is the flat's own night, Jan 6 a later one
+        ([3, 4, 5, 6], {"cam1": 0.5}, "master4.fits: ok", False),
+        ([3, 5, 6], {"cam1": 0.5}, "master3.fits: DEVIATES", True),
+        ([5, 6], {"cam1": 0.5}, "no earlier flat", False),
+        ([3], None, None, False),
+    ],
+)
+async def test_master_flat_is_compared_with_latest_earlier_one(
+    tmp_path: Path, days: list[int], limits: dict[str, float] | None, check: str | None, deviates: bool
+) -> None:
+    clean, dusty = np.ones((256, 256)), np.ones((256, 256))
+    dusty[100:120, 60:80] = 0.97
+
+    def frame(data: np.ndarray, day: int, hour: int, **kwargs: Any) -> Image:
+        image = Image(data=data)
+        headers = make_frame_headers(
+            image_type="skyflat", date_obs=f"2024-01-0{day}T0{hour}:00:00.000", day_obs=f"2024-01-0{day}", **kwargs
+        )
+        for key, value in headers.items():
+            image.header[key] = value
+        return image
+
+    in_dir = tmp_path / "in"
+    in_dir.mkdir()
+    for day in days:
+        name = f"master{day}.fits"
+        frame(clean if day == 3 else dusty, day, 1, fname=name, rlevel=1).writeto(str(in_dir / name))
+
+    events: list[ProgressEvent] = []
+    reduction = Reduction(
+        archive=LocalArchive(root=str(in_dir)),
+        pipeline=Pipeline(steps=[]),
+        output=str(tmp_path / "out"),
+        flat_history_limits=limits,
+        progress_callback=events.append,
+    )
+    master = frame(dusty, 5, 3, fname="new.fits")
+    await reduction._store_master_calib(master, ImageType.SKYFLAT, "cam1", "1x1", master.header["FILTER"], None)
+
+    event = events[0]
+    assert isinstance(event, MasterCalibCreated)
+    assert event.deviates is deviates
+    assert event.check is None if check is None else check in str(event.check)

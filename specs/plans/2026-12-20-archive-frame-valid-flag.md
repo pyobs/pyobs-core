@@ -156,6 +156,8 @@ reading as before. The token the pipeline uploads with can then also flag frames
 
 ## Phase 2, later: automatic checks (pyobs-core, pyobs-pipeline)
 
+Superseded by [2026-12-26-auto-check-raw-calibs.md](2026-12-26-auto-check-raw-calibs.md).
+
 - `Archive.set_invalid(infos, reason)`; `PyobsArchive` posts to `frames/validity/`, `LocalArchive` does nothing.
   There is no way to set a frame valid from the pipeline.
   A valid frame that has a reason (D1) is never flagged again, so a rerun does not undo a human's decision.

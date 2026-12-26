@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 import os
@@ -12,11 +13,13 @@ from pyobs.images.meta import CalibrationFailed
 from pyobs.object import get_object
 from pyobs.robotic.utils.archive import Archive, FrameInfo
 from pyobs.utils.enums import ImageType
+from pyobs.utils.exceptions import ArchiveError
 from pyobs.utils.exptime_grouping import group_by_exptime
 from pyobs.utils.fits import FilenameFormatter
 
+from .frame_checks import frame_level, group_outliers, group_statistics, outside_limits
 from .pipeline import Pipeline
-from .progress import MasterCalibCreated, ProgressCallback, ScienceFrameProcessed
+from .progress import MasterCalibCreated, ProgressCallback, RawFrameRejected, ScienceFrameProcessed
 from .reduction_base import ReductionBase, ReductionResult
 
 log = logging.getLogger(__name__)
@@ -48,6 +51,10 @@ class Reduction(ReductionBase):
         min_darks_per_group: int = 3,
         store_uncertainty: bool = False,
         store_mask: bool = False,
+        flag_invalid_frames: bool = True,
+        flat_limits: dict[str, list[float]] | None = None,
+        level_max_sigma: float = 5.0,
+        level_min_offset: float = 20.0,
     ):
         """Creates a Reduction object for reducing a given observation period.
 
@@ -71,6 +78,13 @@ class Reduction(ReductionBase):
                 stack). If False, it is removed from them before storing; pipeline steps still see it.
             store_mask: If True, the MASK extension is stored in all files written. If False, it is removed
                 before storing.
+            flag_invalid_frames: If True, raw bias, dark and flat frames failing the level check are left out of the
+                master and marked invalid in the input archive (also if output is set). If False, they are only
+                reported.
+            flat_limits: Allowed median level [low, high] of raw flats in ADU per instrument. Flats of instruments
+                without an entry are not checked.
+            level_max_sigma: A raw bias or dark fails if its median is more than this many robust sigma ...
+            level_min_offset: ... and more than this many ADU away from the median of the frames of its master.
 
         Both extensions are as large as the image data, so a 4096x4096 file grows from ~64 MB to ~150 MB
         uncompressed. With either one on, the archive must accept such uploads (nginx client_max_body_size).
@@ -87,6 +101,14 @@ class Reduction(ReductionBase):
         self._min_darks_per_group = min_darks_per_group
         self._store_uncertainty = store_uncertainty
         self._store_mask = store_mask
+        self._flag_invalid_frames = flag_invalid_frames
+        self._flat_limits = flat_limits or {}
+        self._level_max_sigma = level_max_sigma
+        self._level_min_offset = level_min_offset
+        for name, limits in self._flat_limits.items():
+            if len(limits) != 2 or limits[0] >= limits[1]:
+                raise ValueError(f"flat_limits for {name} must be [low, high] with low < high.")
+        self._instruments_without_limits: set[str] = set()
 
         # make sure the local output directory exists
         if self._store_local:
@@ -150,6 +172,92 @@ class Reduction(ReductionBase):
             )
         )
 
+    async def _download_checked(
+        self,
+        infos: list[FrameInfo],
+        image_type: ImageType,
+        instrument: str,
+        binning: str,
+        filter_name: str | None = None,
+        exptime: float | None = None,
+    ) -> tuple[list[Image], int]:
+        """Downloads raw calibration frames and applies the level checks to them.
+
+        Returns:
+            The images to combine and the number of frames left out.
+        """
+        # one by one, since download_frames() silently skips unreadable files and images must stay with their infos
+        frames: list[tuple[FrameInfo, Image]] = []
+        for info in infos:
+            frames.extend((info, image) for image in await self._archive.download_frames([info]))
+
+        # darks without an exposure time may mix several, so there is nothing to compare them with
+        if image_type == ImageType.DARK and exptime is None:
+            return [image for _, image in frames], 0
+        if image_type == ImageType.SKYFLAT and instrument not in self._flat_limits:
+            if instrument not in self._instruments_without_limits:
+                log.info("No flat_limits for instrument %s, not checking its flats.", instrument)
+                self._instruments_without_limits.add(instrument)
+            return [image for _, image in frames], 0
+
+        loop = asyncio.get_running_loop()
+        levels = [await loop.run_in_executor(None, frame_level, image) for _, image in frames]
+        if image_type == ImageType.SKYFLAT:
+            low, high = self._flat_limits[instrument]
+            bad = outside_limits(levels, low, high)
+            expected = f"outside {low:.0f}..{high:.0f} ADU"
+        else:
+            median, sigma = group_statistics(levels)
+            bad = group_outliers(levels, self._level_max_sigma, self._level_min_offset)
+            expected = f"group median {median:.0f} ADU"
+            if self._level_max_sigma * sigma > self._level_min_offset:
+                log.warning("Levels of the %s %s frames scatter strongly (sigma %.0f ADU).", binning, image_type, sigma)
+
+        images: list[Image] = []
+        dropped = 0
+        for (info, image), level, is_bad in zip(frames, levels, bad):
+            # a listed frame with a reason was set valid again by a human
+            if not is_bad or info.invalid_reason:
+                images.append(image)
+                continue
+
+            reason = f"auto: {image_type.value} level {level:.0f} ADU, {expected}"
+            flagged = False
+            if self._flag_invalid_frames:
+                log.warning("Leaving out %s (%s).", info.filename, reason)
+                dropped += 1
+                try:
+                    flagged = await self._archive.set_invalid(info, reason)
+                except ArchiveError as e:
+                    log.warning("Could not mark %s invalid: %s", info.filename, e)
+            else:
+                log.warning("Frame %s failed the level check (%s).", info.filename, reason)
+                images.append(image)
+
+            self._report_progress(
+                RawFrameRejected(
+                    image_type=image_type,
+                    instrument=instrument,
+                    binning=binning,
+                    filter_name=filter_name,
+                    exptime=exptime,
+                    filename=info.filename,
+                    reason=reason,
+                    dropped=self._flag_invalid_frames,
+                    flagged=flagged,
+                )
+            )
+        return images, dropped
+
+    @staticmethod
+    def _warn_stale_master(dropped: int) -> None:
+        if dropped:
+            log.warning(
+                "No new master after leaving out %d frame(s). An older master made from them stays valid in the "
+                'archive: check their "Used in" list and mark it invalid by hand.',
+                dropped,
+            )
+
     async def _create_master_calib(
         self, night: str, instrument: str, image_type: ImageType, binning: str, filter_name: str | None = None
     ) -> Image | None:
@@ -180,9 +288,10 @@ class Reduction(ReductionBase):
             return None
 
         # download frames
-        images = await self._archive.download_frames(infos)
+        images, dropped = await self._download_checked(infos, image_type, instrument, binning, filter_name)
         if len(images) < 3:
-            log.warning("Too few (%d) frames found, skipping...", len(infos))
+            log.warning("Too few (%d) frames found, skipping...", len(images))
+            self._warn_stale_master(dropped)
             return None
 
         # create master
@@ -201,6 +310,7 @@ class Reduction(ReductionBase):
             # got enough frames?
             if len(images) < self._min_flats:
                 log.warning("Not enough flat fields found for combining.")
+                self._warn_stale_master(dropped)
                 return None
 
             # for SKYFLATs, we first need a BIAS
@@ -285,9 +395,10 @@ class Reduction(ReductionBase):
                 log.warning("Too few (%d) dark frames at %s, skipping...", len(group), label)
                 continue
 
-            images = await self._archive.download_frames(group)
+            images, dropped = await self._download_checked(group, ImageType.DARK, instrument, binning, exptime=exptime)
             if len(images) < self._min_darks_per_group:
                 log.warning("Too few (%d) dark frames at %s, skipping...", len(images), label)
+                self._warn_stale_master(dropped)
                 continue
 
             calib = await self._pipeline.create_master_dark(images, bias=bias, keep_uncertainty=self._store_uncertainty)

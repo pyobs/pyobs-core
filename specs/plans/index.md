@@ -456,3 +456,6 @@ Implementation plans, checklist-style. Newest at the bottom.
   helper shared with `AstroplanScheduler`, since its thread starves the event loop of the GIL. **implemented,
   released in 2.53.0**
   (Repos: pyobs-core)
+- [2026-12-26-auto-check-raw-calibs.md](2026-12-26-auto-check-raw-calibs.md): phase 2 of the archive `valid` flag:
+  `Reduction` checks the level of raw bias, dark and flat frames, drops outliers and sets them invalid in the archive.
+  **proposed** (Repos: pyobs-core, pyobs-pipeline)

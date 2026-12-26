@@ -36,8 +36,25 @@ class ScienceFrameProcessed:
     error: str | None = None
 
 
-ProgressEvent = MasterCalibCreated | ScienceFrameProcessed
+@dataclass
+class RawFrameRejected:
+    """A raw calibration frame failed a level check."""
+
+    image_type: ImageType
+    instrument: str
+    binning: str
+    filter_name: str | None
+    exptime: float | None
+    filename: str | None
+    reason: str
+    dropped: bool
+    """Left out of the master. False if frames are only reported."""
+    flagged: bool
+    """Marked invalid in the archive."""
+
+
+ProgressEvent = MasterCalibCreated | ScienceFrameProcessed | RawFrameRejected
 ProgressCallback = Callable[[ProgressEvent], None]
 
 
-__all__ = ["MasterCalibCreated", "ScienceFrameProcessed", "ProgressEvent", "ProgressCallback"]
+__all__ = ["MasterCalibCreated", "RawFrameRejected", "ScienceFrameProcessed", "ProgressEvent", "ProgressCallback"]

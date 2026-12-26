@@ -12,7 +12,15 @@ from pyobs.images.processors.calibration import Calibration
 from pyobs.robotic.utils.archive import Archive, FrameInfo
 from pyobs.robotic.utils.archive.local_archive import LocalArchive
 from pyobs.utils.enums import ImageType
-from pyobs.utils.pipeline import MasterCalibCreated, Pipeline, ProgressEvent, Reduction, ScienceFrameProcessed
+from pyobs.utils.exceptions import ArchiveError
+from pyobs.utils.pipeline import (
+    MasterCalibCreated,
+    Pipeline,
+    ProgressEvent,
+    RawFrameRejected,
+    Reduction,
+    ScienceFrameProcessed,
+)
 from pyobs.utils.time import Time
 
 
@@ -588,3 +596,135 @@ async def test_frame_without_calibration_frames_is_not_stored(tmp_path: Path) ->
 
     assert (result.frames_calibrated, result.frames_failed) == (0, 1)
     assert list(out_dir.iterdir()) == []
+
+
+# ── raw frame level checks ──────────────────────────────────────────────────
+
+
+class _FlaggingArchive(LocalArchive):
+    """LocalArchive that records set_invalid() calls."""
+
+    fail: bool = False
+    reviewed: str = ""
+    unreadable: str = ""
+    flagged: list[tuple[str, str]] = []
+
+    async def list_frames(self, *args: Any, **kwargs: Any) -> list[FrameInfo]:
+        infos = await super().list_frames(*args, **kwargs)
+        for info in infos:
+            if self.reviewed and self.reviewed in str(info.filename):
+                info.invalid_reason = "looks fine"
+        return sorted(infos, key=lambda i: str(i.filename))
+
+    async def download_frames(self, frames: list[FrameInfo]) -> list[Image]:
+        return await super().download_frames(
+            [f for f in frames if not (self.unreadable and self.unreadable in str(f.filename))]
+        )
+
+    async def set_invalid(self, info: FrameInfo, reason: str) -> bool:
+        if self.fail:
+            raise ArchiveError("HTTP 403")
+        self.flagged.append((Path(str(info.filename)).name, reason))
+        return True
+
+
+def write_level(path: Path, level: float, image_type: str) -> None:
+    image = Image(data=np.full((2, 2), level))
+    for key, value in make_frame_headers(image_type=image_type, fname=path.name).items():
+        image.header[key] = value
+    image.writeto(str(path))
+
+
+async def run_darks(
+    tmp_path: Path, levels: list[float], **kwargs: Any
+) -> tuple[_FlaggingArchive, list[Image], list[RawFrameRejected]]:
+    in_dir = tmp_path / "in"
+    in_dir.mkdir()
+    for i in range(3):
+        write_level(in_dir / f"bias{i}.fits", 17, "bias")
+    for i, level in enumerate(levels):
+        write_level(in_dir / f"dark{i}.fits", level, "dark")
+
+    archive_kwargs = {k: kwargs.pop(k) for k in ("fail", "reviewed", "unreadable") if k in kwargs}
+    archive = _FlaggingArchive(root=str(in_dir), flagged=[], **archive_kwargs)
+    events: list[ProgressEvent] = []
+    reduction = Reduction(
+        archive=archive,
+        pipeline=Pipeline(steps=[]),
+        output=str(tmp_path / "out"),
+        calib_science=False,
+        progress_callback=events.append,
+        **kwargs,
+    )
+    await reduction._create_master_calib("2024-01-01", "cam1", ImageType.BIAS, "1x1")
+    masters = await reduction._create_master_darks("2024-01-01", "cam1", "1x1")
+    return archive, masters, [e for e in events if isinstance(e, RawFrameRejected)]
+
+
+@pytest.mark.asyncio
+async def test_bad_dark_is_left_out_and_flagged(tmp_path: Path) -> None:
+    archive, masters, events = await run_darks(tmp_path, [47, 8079, 47, 47])
+
+    assert archive.flagged == [("dark1.fits", "auto: dark level 8079 ADU, group median 47 ADU")]
+    assert np.median(masters[0].data) == 30  # 47 - bias
+    assert [(e.dropped, e.flagged) for e in events] == [(True, True)]
+
+
+@pytest.mark.asyncio
+async def test_unreadable_frame_does_not_shift_flagging(tmp_path: Path) -> None:
+    archive, _, _ = await run_darks(tmp_path, [47, 47, 8079, 47, 47], unreadable="dark1.fits")
+
+    assert [name for name, _ in archive.flagged] == ["dark2.fits"]
+
+
+@pytest.mark.asyncio
+async def test_reviewed_frame_is_kept(tmp_path: Path) -> None:
+    archive, _, events = await run_darks(tmp_path, [47, 8079, 47, 47], reviewed="dark1.fits")
+
+    assert archive.flagged == []
+    assert events == []
+
+
+@pytest.mark.asyncio
+async def test_report_only_keeps_the_frame(tmp_path: Path) -> None:
+    archive, masters, events = await run_darks(tmp_path, [47, 8079, 47, 47], flag_invalid_frames=False)
+
+    assert archive.flagged == []
+    assert np.median(masters[0].data) > 1000
+    assert [(e.dropped, e.flagged) for e in events] == [(False, False)]
+
+
+@pytest.mark.asyncio
+async def test_frame_is_dropped_even_if_it_cannot_be_flagged(tmp_path: Path) -> None:
+    _, masters, events = await run_darks(tmp_path, [47, 8079, 47, 47], fail=True)
+
+    assert np.median(masters[0].data) == 30
+    assert [(e.dropped, e.flagged) for e in events] == [(True, False)]
+
+
+@pytest.mark.asyncio
+async def test_too_few_frames_left_gives_no_master_and_warns(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    _, masters, _ = await run_darks(tmp_path, [47, 8079, 47])
+
+    assert masters == []
+    assert "mark it invalid by hand" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limits, flagged", [({"cam1": [5000, 50000]}, ["flat0.fits"]), (None, [])])
+async def test_flat_limits(tmp_path: Path, limits: dict[str, list[float]] | None, flagged: list[str]) -> None:
+    for i, level in enumerate([100, 28000, 28100, 28200]):
+        write_level(tmp_path / f"flat{i}.fits", level, "skyflat")
+    archive = _FlaggingArchive(root=str(tmp_path), flagged=[])
+    reduction = Reduction(archive=archive, pipeline=Pipeline(steps=[]), flat_limits=limits)
+    infos = await archive.list_frames(night="2024-01-01", image_type=ImageType.SKYFLAT, rlevel=0)
+
+    images, dropped = await reduction._download_checked(infos, ImageType.SKYFLAT, "cam1", "1x1", "clear")
+
+    assert [name for name, _ in archive.flagged] == flagged
+    assert (len(images), dropped) == (4 - len(flagged), len(flagged))
+
+
+def test_flat_limits_must_be_ordered(tmp_path: Path) -> None:
+    with pytest.raises(ValueError):
+        Reduction(archive=LocalArchive(root=str(tmp_path)), pipeline=Pipeline(steps=[]), flat_limits={"cam1": [5, 1]})

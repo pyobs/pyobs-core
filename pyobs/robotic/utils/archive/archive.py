@@ -21,6 +21,8 @@ class FrameInfo:
         self.binning: int | None = None
         self.dateobs: str | None = None
         self.exptime: float | None = None
+        self.invalid_reason: str = ""
+        """Why the frame was marked invalid. A listed (i.e. valid) frame with a reason was reviewed by a human."""
 
 
 class Archive(PolymorphicBaseModel, metaclass=ABCMeta):
@@ -67,6 +69,21 @@ class Archive(PolymorphicBaseModel, metaclass=ABCMeta):
 
     async def upload_frames(self, frames: list[Image]) -> None:
         raise NotImplementedError
+
+    async def set_invalid(self, info: FrameInfo, reason: str) -> bool:
+        """Marks a frame invalid, so that it is left out of the archive's listings.
+
+        Args:
+            info: Frame to mark.
+            reason: Why it is bad.
+
+        Returns:
+            True if the frame was marked, False if this archive has no such flag.
+
+        Raises:
+            ArchiveError: If the archive could not be asked to mark it.
+        """
+        return False
 
 
 __all__ = ["FrameInfo", "Archive"]

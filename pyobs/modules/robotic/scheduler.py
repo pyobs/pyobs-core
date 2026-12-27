@@ -89,6 +89,7 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
         safety_time: float = 300,
         min_safety_time: float = 20,
         skip_reschedule_cooldown: float = 60.0,
+        retry_delay: float = 60.0,
         **kwargs: Any,
     ):
         """Initialize a new scheduler.
@@ -107,6 +108,8 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
             skip_reschedule_cooldown: Minimum seconds between reschedules triggered by task-skipped events. Guards
                          against a persistently-late task (e.g. a chronically overrunning predecessor) causing a
                          skip -> reschedule -> immediately-late-again loop with no backoff.
+            retry_delay: Seconds to wait before trying again, if a scheduler run failed, e.g. because the schedule
+                         could not be uploaded.
         """
         Module.__init__(self, **kwargs)
 
@@ -144,6 +147,7 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
         self._safety_time = safety_time * u.second
         self._min_safety_time = min_safety_time * u.second
         self._skip_reschedule_cooldown = skip_reschedule_cooldown * u.second
+        self._retry_delay = retry_delay
 
         # time to start next schedule from
         self._schedule_start: Time = Time.now()
@@ -392,7 +396,12 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
                     await self.comm.set_state(IRoboticScheduler, SchedulerState(last_reschedule=self._last_reschedule))
 
                 except Exception:
-                    log.exception("Something went wrong")
+                    # the old schedule may already be cleared and the new one incomplete, so always try again
+                    log.exception(
+                        "Could not calculate or upload schedule, trying again in %d seconds.", self._retry_delay
+                    )
+                    self._need_update = True
+                    await asyncio.sleep(self._retry_delay)
 
             # sleep a little
             await asyncio.sleep(1)

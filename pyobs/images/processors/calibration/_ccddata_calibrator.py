@@ -1,9 +1,16 @@
 from __future__ import annotations
 
+import logging
+from typing import Any, cast
+
 import astropy.units as u
-from astropy.nddata import CCDData
+import numpy as np
+import numpy.typing as npt
+from astropy.nddata import CCDData, StdDevUncertainty
 
 from pyobs.images import Image
+
+log = logging.getLogger(__name__)
 
 
 class _CCDDataCalibrator:
@@ -54,9 +61,13 @@ class _CCDDataCalibrator:
     def _calibrate_image(self) -> CCDData:
         import ccdproc
 
+        self._warn_negative_values()
+        self._ccd_data.uncertainty = StdDevUncertainty(self._calc_uncertainty())
+
+        # error=False keeps the uncertainty set above, ccdproc only propagates it
         return ccdproc.ccd_process(
             self._ccd_data,
-            error=True,
+            error=False,
             master_bias=self._bias,
             dark_frame=self._dark,
             master_flat=self._flat,
@@ -68,3 +79,20 @@ class _CCDDataCalibrator:
             dark_scale=self._dark_scale,
             gain_corrected=False,
         )
+
+    def _calc_uncertainty(self) -> npt.NDArray[np.floating[Any]]:
+        """Photon and read noise of the raw image in ADU.
+
+        ccd_process(error=True) calculates it before subtracting the bias, i.e. takes the bias level for photons.
+        The dark current must stay in, it has photon noise as well. Without a bias its level is unknown, so the raw
+        values are used as they are.
+        """
+        gain, readnoise = self._image.header["DET-GAIN"], self._image.header["DET-RON"]
+        signal = self._image.data if self._bias is None else self._image.data - self._bias.data
+        return cast(npt.NDArray[np.floating[Any]], np.sqrt(gain * np.maximum(signal, 0) + readnoise**2) / gain)
+
+    def _warn_negative_values(self) -> None:
+        """Warn about negative raw pixels, which a detector should not deliver."""
+        negative = int(np.count_nonzero(self._image.data < 0))
+        if negative > 0:
+            log.warning("%d raw pixels are negative.", negative)

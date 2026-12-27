@@ -27,7 +27,9 @@ class _SepAperturePhotometry(_PhotometryCalculator):
     def set_data(self, image: Image) -> None:
         self._image = image.copy()
         self._pos_x, self._pos_y = self._image.catalog["x"], self._image.catalog["y"]
-        self._gain = image.header["DET-GAIN"] if "DET-GAIN" in image.header else None
+        # with a gain, SEP adds photon noise, which the uncertainty already contains
+        has_uncertainty = image.safe_uncertainty is not None
+        self._gain = None if has_uncertainty else image.header.get("DET-GAIN")
 
     @property
     def catalog(self) -> Table | None:

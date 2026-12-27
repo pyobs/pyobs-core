@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import aiohttp
 
 import pyobs.utils.exceptions as exc
+
+log = logging.getLogger(__name__)
 
 
 class _DotNetRequest:
@@ -43,7 +46,12 @@ class _DotNetRequest:
         )
 
     async def send(self, url: str, timeout: int) -> None:
-        await self._send_request(url, timeout)
+        try:
+            await self._send_request(url, timeout)
+        except TimeoutError:
+            # a single slow answer should not cost the image
+            log.warning("Astrometry service did not answer within %s s, trying again...", timeout)
+            await self._send_request(url, timeout)
 
         if self._has_request_error():
             self._handle_request_error()

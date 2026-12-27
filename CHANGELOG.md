@@ -9,6 +9,11 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Added
+
+- `LatestImageServer` stores the latest image in the VFS (`/pyobs/modules/<module name>/latestimage.json`) and shows it
+  again after a restart. `/` redirects to `latest.jpg`.
+
 ## [2.57.0] - 2026-12-27
 
 ### Added

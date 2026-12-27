@@ -29,6 +29,7 @@ Read-only, relative to where the proxy mounts it.
 | `GET latest.json` | Description of the latest image, 404 if there is none yet |
 | `GET <id>.jpg` | The image with this `id`. The last two are kept, otherwise 404 |
 | `GET latest.jpg` | The latest image, for browsers and other pages |
+| `GET` the path itself | Redirect to `latest.jpg` |
 
 ```json
 {
@@ -69,7 +70,9 @@ quality: 85
 - **Reduced images** are taken like any other. Whoever wants only raw ones sets `sources` to the camera.
 - **Errors:** a missing file or a failed rendering is logged, the last image stays.
 - **HTTP server** starts in `open()`, not with the first image, so the proxy gets a 404 instead of no answer.
-- **Restart:** starts empty. The app then uses the archive, so nothing is stored on disk.
+- **Restart:** shows the last image again (added after 2.57.0, which started empty). JPEG and description are stored in one
+  file, `/pyobs/modules/<module name>/latestimage.json` in the VFS. An image that `sources` or `image_types` don't include
+  anymore is not shown.
 
 ### Rendering
 

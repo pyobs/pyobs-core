@@ -18,6 +18,7 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 ### Fixed
 
 - Master calibration filenames: new `FilenameFormatter` function `darktime` (`-60` or `-7p5` for darks, empty otherwise), used by `Reduction`'s default `filenames_calib`. **Master filenames change** for sites using the default. A configured pattern without the exposure time lets the dark masters of a night overwrite each other; `Reduction` now logs an error for that.
+- `Calibration` no longer logs ccdproc's "Negative values in array will be replaced with nan" for every frame. It warns only if a raw frame really has negative pixels, with their number.
 
 ### Added
 

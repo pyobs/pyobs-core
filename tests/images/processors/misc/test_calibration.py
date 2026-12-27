@@ -414,3 +414,48 @@ def test_ccddata_calibrator_scaled_dark_passes_dark_exposure(mocker):
 
     assert mock_ccd_process.call_args.kwargs["dark_scale"] is True
     assert mock_ccd_process.call_args.kwargs["dark_exposure"] is not None
+
+
+def _raw_image(level: float) -> Image:
+    image = Image(np.full((10, 10), level, dtype=np.float32))
+    image.header["DET-GAIN"] = 1.5
+    image.header["DET-RON"] = 5.0
+    image.header["EXPTIME"] = 10.0
+    return image
+
+
+def test_calibrator_no_warning_without_negative_pixels(caplog):
+    # negative after bias subtraction is normal and must not be reported
+    calibrated = _CCDDataCalibrator(_raw_image(990.0), bias=_raw_image(1000.0))()
+
+    assert np.all(calibrated.data < 0)
+    assert not np.any(np.isnan(calibrated.uncertainty))
+    assert caplog.records == []
+
+
+def test_calibrator_warns_about_negative_raw_pixels(caplog):
+    image = _raw_image(1500.0)
+    image.data[0, :3] = -3.0
+
+    calibrated = _CCDDataCalibrator(image, bias=_raw_image(1000.0))()
+
+    assert [(r.levelname, r.getMessage()) for r in caplog.records] == [
+        ("WARNING", "3 raw pixels are negative, their uncertainty is NaN.")
+    ]
+    # only the uncertainty is affected
+    assert np.count_nonzero(np.isnan(calibrated.uncertainty)) == 3
+    np.testing.assert_allclose(calibrated.data[0, :3], -1003.0 * 1.5)
+
+
+def test_calibrator_keeps_other_root_messages(mocker, caplog):
+    def ccd_process(*args, **kwargs):
+        logging.warning("something else")
+        return _raw_image(1.0).to_ccddata()
+
+    mocker.patch("ccdproc.ccd_process", side_effect=ccd_process)
+    filters = list(logging.getLogger().filters)
+
+    _CCDDataCalibrator(_raw_image(1500.0))()
+
+    assert [r.getMessage() for r in caplog.records] == ["something else"]
+    assert logging.getLogger().filters == filters

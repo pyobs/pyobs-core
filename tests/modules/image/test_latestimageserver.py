@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import io
 import json
 import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 import aiohttp
@@ -19,6 +21,9 @@ from pyobs.events import BadWeatherEvent, NewImageEvent
 from pyobs.images import Image
 from pyobs.modules.image import LatestImageServer
 from pyobs.utils.enums import ImageType
+
+# without a name in the config, a module is called "module"
+STATE_FILE = "/pyobs/modules/module/latestimage.json"
 
 
 class FakeVfs:
@@ -45,6 +50,9 @@ class FakeVfs:
             yield File()
 
         return _open()
+
+    async def write_bytes(self, filename: str, data: bytes) -> None:
+        self.files[filename] = data
 
     def add(self, filename: str, **header: Any) -> None:
         image = Image(np.random.default_rng(1).normal(1000, 10, (100, 200)).astype(np.float32))
@@ -284,6 +292,119 @@ async def test_open_and_close() -> None:
         await server.close()
     with pytest.raises(OSError):
         await asyncio.open_connection(host, port)
+
+
+@pytest.mark.asyncio
+async def test_root_redirects_relative_to_the_proxy_path() -> None:
+    vfs = FakeVfs()
+    server = make_server(vfs)
+    async with running(server) as client:
+        response = await client.get("/", allow_redirects=False)
+        assert response.status == 302
+        assert response.headers["Location"] == "latest.jpg"
+        assert response.headers["Cache-Control"] == "no-cache"
+        assert (await client.get("/")).status == 404
+        await show(server, vfs, "/a.fits")
+        assert (await client.get("/")).content_type == "image/jpeg"
+
+
+@pytest.mark.asyncio
+async def test_image_is_there_again_after_a_restart() -> None:
+    vfs = FakeVfs()
+    server = make_server(vfs)
+    async with running(server):
+        await show(server, vfs, "/a.fits")
+        await show(server, vfs, "/b.fits", OBJECT="M13")
+        await wait_for(lambda: b"M13" in vfs.files.get(STATE_FILE, b""))
+    # doesn't need the FITS files anymore
+    del vfs.files["/a.fits"], vfs.files["/b.fits"]
+
+    again = make_server(vfs, host="127.0.0.1", port=0)
+    await again.open()
+    try:
+        assert again._images == server._images[:1]
+    finally:
+        await again.close()
+
+    # and the next one takes its place
+    async with running(again):
+        await show(again, vfs, "/c.fits", OBJECT="M57")
+    assert [i.info["object"] for i in again._images] == ["M57", "M13"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "kwargs, shown",
+    [
+        ({"sources": "camera"}, True),
+        ({"sources": "other"}, False),
+        ({"image_types": None}, True),
+        ({"image_types": "focus"}, False),
+    ],
+)
+async def test_stored_image_has_to_fit_the_config(kwargs: dict[str, Any], shown: bool) -> None:
+    vfs = FakeVfs()
+    server = make_server(vfs)
+    async with running(server):
+        await show(server, vfs, "/a.fits")
+        await wait_for(lambda: STATE_FILE in vfs.files)
+    again = make_server(vfs, **kwargs)
+    await again._load()
+    assert bool(again._images) is shown
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"",
+        b"[]",
+        b'{"source": "camera", "info": {"id": "a", "type": "obj',
+        b'{"source": "camera", "info": {"type": "object", "time": ""}, "jpeg": ""}',
+        b'{"source": "camera", "info": {"id": "a", "type": "object", "time": ""}, "jpeg": "?"}',
+    ],
+)
+async def test_broken_stored_image_is_ignored(content: bytes, caplog: pytest.LogCaptureFixture) -> None:
+    vfs = FakeVfs()
+    vfs.files[STATE_FILE] = content
+    server = make_server(vfs)
+    await server._load()
+    assert server._images == []
+    assert "Could not load stored image" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_image_is_shown_even_if_it_cannot_be_stored(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def write_bytes(filename: str, data: bytes) -> None:
+        raise PermissionError(filename)
+
+    vfs = FakeVfs()
+    monkeypatch.setattr(vfs, "write_bytes", write_bytes)
+    server = make_server(vfs)
+    async with running(server):
+        first = await show(server, vfs, "/a.fits")
+        await wait_for(lambda: "Could not store image" in caplog.text)
+        assert await show(server, vfs, "/b.fits") != first
+
+
+@pytest.mark.asyncio
+async def test_stored_with_the_real_vfs(tmp_path: Path) -> None:
+    roots = {"pyobs": {"class": "pyobs.vfs.LocalFile", "root": str(tmp_path)}}
+    vfs = {"class": "pyobs.vfs.VirtualFileSystem", "roots": roots}
+    server = LatestImageServer(comm=DummyComm(), vfs=vfs)
+    fake = FakeVfs()
+    fake.add("/a.fits")
+    (tmp_path / "a.fits").write_bytes(fake.files["/a.fits"])
+    async with running(server):
+        await announce(server, "/pyobs/a.fits")
+        path = tmp_path / STATE_FILE.removeprefix("/pyobs/")
+        await wait_for(lambda: path.exists() and path.read_bytes().endswith(b"}"))
+    again = LatestImageServer(comm=DummyComm(), vfs=vfs)
+    await again._load()
+    assert again._images == server._images
+    assert base64.b64encode(server._images[0].jpeg) in path.read_bytes()
 
 
 @pytest.mark.parametrize("kwargs", [{"image_types": "nonsense"}, {"size": 0}, {"quality": 100}])

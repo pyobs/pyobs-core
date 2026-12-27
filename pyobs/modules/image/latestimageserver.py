@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
+import json
 import logging
 from dataclasses import dataclass
 from typing import Any, NamedTuple
@@ -27,6 +29,7 @@ class _Pending(NamedTuple):
 
     filename: str
     image_type: ImageType | None
+    sender: str
     received: Time
 
 
@@ -62,7 +65,7 @@ class LatestImageServer(Module):
     """Serves the latest image of one or more cameras as JPEG via HTTP, together with a short description.
 
     Every new image that is announced with a :class:`~pyobs.events.NewImageEvent` is rendered as a small JPEG. If images
-    come in faster than they can be rendered, only the newest one is used. Three addresses are served:
+    come in faster than they can be rendered, only the newest one is used. These addresses are served:
 
     - ``GET /latest.json``: description of the latest image, 404 if there is none yet::
 
@@ -73,8 +76,10 @@ class LatestImageServer(Module):
     - ``GET /<id>.jpg``: the image with this ``id``. The last two are kept, so that the description of an image and the
       image itself belong together, even if a new one comes in between the two requests.
     - ``GET /latest.jpg``: the latest image.
+    - ``GET /``: redirects to ``latest.jpg``.
 
-    Nothing is stored, so after a restart there is no image until a new one comes in.
+    The latest image is stored in ``/pyobs/modules/<module name>/latestimage.json`` in the VFS and shown again after a
+    restart, unless ``sources`` or ``image_types`` don't include it anymore.
 
     There is no login: whoever can reach the server can see the images. By default it only listens on localhost and is
     meant to run behind a reverse proxy, which does TLS and, if wanted, the login. See the documentation of
@@ -130,6 +135,7 @@ class LatestImageServer(Module):
         self._app = web.Application()
         self._app.add_routes(
             [
+                web.get("/", self.root_handler),
                 web.get("/latest.json", self.info_handler),
                 web.get("/latest.jpg", self.latest_handler),
                 web.get("/{id}.jpg", self.image_handler),
@@ -142,7 +148,10 @@ class LatestImageServer(Module):
         """Open module."""
         await Module.open(self)
 
-        # start listening, before there is an image, so that a proxy gets a 404 instead of no answer
+        # before subscribing, so that it can't replace a newer image
+        await self._load()
+
+        # start listening, even if there is no image yet, so that a proxy gets a 404 instead of no answer
         log.info("Starting HTTP server on %s:%d...", self._host, self._port)
         await self._runner.setup()
         await web.TCPSite(self._runner, self._host, self._port).start()
@@ -156,6 +165,51 @@ class LatestImageServer(Module):
         """Close module."""
         await Module.close(self)
         await self._runner.cleanup()
+
+    @property
+    def _state_file(self) -> str:
+        """VFS path of the stored image. Computed lazily, the module name depends on comm."""
+        return f"/pyobs/modules/{self.name or 'latestimage'}/latestimage.json"
+
+    async def _load(self) -> None:
+        """Loads the image that was the latest one before a restart. Without a usable one, start without an image."""
+        try:
+            async with self.vfs.open_file(self._state_file, "rb") as f:
+                state = json.loads(await f.read())
+            info, source = dict(state["info"]), state["source"]
+            latest = _Latest(info, base64.b64decode(state["jpeg"], validate=True))
+            image_type = None if info["type"] is None else ImageType(info["type"])
+            image_id, time = latest.id, info["time"]
+        except FileNotFoundError:
+            log.info("No stored image yet.")
+            return
+        except Exception as e:
+            log.warning("Could not load stored image %s: %s", self._state_file, e)
+            return
+
+        # the config might have changed, and what isn't wanted anymore might not be meant to be seen
+        if not self._is_source(source) or not self._is_wanted(image_type):
+            log.info("Stored image is not from a configured source or type, ignoring it.")
+            return
+        self._images = [latest]
+        log.info("Loaded stored image %s from %s.", image_id, time)
+
+    async def _save(self, latest: _Latest, source: str) -> None:
+        """Stores an image for the next start, in one file, so that image and description belong together.
+
+        Args:
+            latest: Image to store.
+            source: Module that announced it.
+        """
+        state = {"source": source, "info": latest.info, "jpeg": base64.b64encode(latest.jpeg).decode("ascii")}
+        try:
+            await self.vfs.write_bytes(self._state_file, json.dumps(state).encode("utf-8"))
+        except Exception as e:
+            log.warning("Could not store image in %s: %s", self._state_file, e)
+
+    def _is_source(self, sender: str) -> bool:
+        """Whether images from this module are shown."""
+        return self._sources is None or sender in self._sources
 
     def _is_wanted(self, image_type: ImageType | None) -> bool:
         """Whether images of this type are shown."""
@@ -173,7 +227,7 @@ class LatestImageServer(Module):
         """
         if not isinstance(event, NewImageEvent):
             return False
-        if self._sources is not None and sender not in self._sources:
+        if not self._is_source(sender):
             return False
 
         # without a type in the event, the header decides later
@@ -181,7 +235,7 @@ class LatestImageServer(Module):
             return False
 
         log.debug("Received new image event from %s.", sender)
-        self._pending = _Pending(event.filename, event.image_type, Time.now())
+        self._pending = _Pending(event.filename, event.image_type, sender, Time.now())
         self._wakeup.set()
         return True
 
@@ -219,6 +273,7 @@ class LatestImageServer(Module):
             return
         self._images = [latest, *(i for i in self._images if i.id != latest.id)][:_KEEP]
         log.info("New latest image: %s.", pending.filename)
+        await self._save(latest, pending.sender)
 
     def _render(self, data: bytes, pending: _Pending) -> _Latest | None:
         """Renders an image, runs in a thread.
@@ -258,6 +313,18 @@ class LatestImageServer(Module):
             "exposure": _header_float(image.header, "EXPTIME"),
         }
         return _Latest(info, render_preview(image, self._size, self._quality))
+
+    async def root_handler(self, request: web.Request) -> web.Response:
+        """Handles GET access to /.
+
+        Args:
+            request: Request to respond to.
+
+        Returns:
+            Redirect to the latest image.
+        """
+        # relative, since a proxy might serve this module below another path
+        return web.Response(status=302, headers={"Location": "latest.jpg", **self._headers("no-cache")})
 
     async def info_handler(self, request: web.Request) -> web.Response:
         """Handles GET access to /latest.json.

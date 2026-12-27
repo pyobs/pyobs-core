@@ -39,6 +39,8 @@ Show the latest science image of one camera:
    sources: camera
    port: 37080
 
+The latest image is stored below the VFS root ``pyobs``, which is ``/opt/pyobs/storage/`` by default, so it is there again after a restart.
+
 The module has no login of its own. A reverse proxy decides who can see the images. With nginx, for everyone:
 
 .. code-block:: nginx

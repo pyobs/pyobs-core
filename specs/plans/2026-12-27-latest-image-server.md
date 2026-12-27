@@ -1,6 +1,6 @@
 # Plan: `LatestImageServer`, the latest image of a camera as JPEG via HTTP
 
-Status: phase 1 implemented (2026-12-27), not released. Steps 5 and 6 open. Issue: [#1275](https://github.com/pyobs/pyobs-core/issues/1275).
+Status: phase 1 implemented and released in 2.57.0 (2026-12-27), image kept over a restart since 2.58.0. Step 5 in progress, 6 open. Issue: [#1275](https://github.com/pyobs/pyobs-core/issues/1275).
 
 Repos: pyobs-core (steps 1-4), MONET/IAG site configs (5). The app side has its own plan in pyobs-web-client,
 `specs/plans/2026-12-27-latest-image-module.md`, and uses the HTTP interface defined here.
@@ -131,7 +131,7 @@ location = /_auth {
 - [x] **1. `render_preview`** with tests: size and aspect ratio, not enlarged, orientation, NaN, constant image, colour, `TRIMSEC`.
 - [x] **2. Module** with tests: source and type filter, type from the header, only the newest is rendered, 404 before the first image,
       `id` of the last two, headers missing, failed download keeps the last image, no file name in any answer.
-- [x] **3. Docs:** `docs/source/modules/pyobs.modules.image.rst`, with both proxy setups. CHANGELOG. (Release open.)
+- [x] **3. Docs:** `docs/source/modules/pyobs.modules.image.rst`, with both proxy setups. CHANGELOG.
 - [x] **4. Measure** with a 4k frame: time from the event to the served JPEG, and event loop delay. Synthetic 4096x4096 frame, without
       download: 0.2 to 0.4 s, event loop delayed by at most 36 ms. A real frame over the VFS follows in step 5.
 - [ ] **5. First site:** module config, proxy, then the `pyobs.json` entry from the app's plan. Test the login setup before other

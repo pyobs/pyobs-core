@@ -1,6 +1,6 @@
 # Plan: `LatestImageServer`, the latest image of a camera as JPEG via HTTP
 
-Status: proposed (2026-12-27). Issue: [#1275](https://github.com/pyobs/pyobs-core/issues/1275).
+Status: phase 1 implemented (2026-12-27), not released. Steps 5 and 6 open. Issue: [#1275](https://github.com/pyobs/pyobs-core/issues/1275).
 
 Repos: pyobs-core (steps 1-4), MONET/IAG site configs (5). The app side has its own plan in pyobs-web-client,
 `specs/plans/2026-12-27-latest-image-module.md`, and uses the HTTP interface defined here.
@@ -41,7 +41,7 @@ Read-only, relative to where the proxy mounts it.
 }
 ```
 
-- `id` is a hash of the VFS filename. A client only loads the image if the `id` is another one.
+- `id` is a hash of the VFS filename and `time`, since a camera may always use the same filename. A client only loads the image if the `id` is another one.
 - The image is asked for by `id`, not as `latest.jpg`: a new exposure between the two requests would otherwise put the
   description of one image below another. Keeping two covers that moment.
 - `time` is `DATE-OBS` in UTC, with the `Z`. `object`, `filter` and `exposure` are `null` if the header doesn't have them.
@@ -75,12 +75,14 @@ quality: 85
 
 In a function of its own, `render_preview(image, size, quality) -> bytes` in `pyobs/utils/preview.py`:
 
-1. `Image.trim()` for `TRIMSEC` **[v]**.
+1. Cut to `TRIMSEC`. Not with `Image.trim()`: it copies everything, refuses images with a catalog, and cuts colour images along the
+   wrong axes **[v]**.
 2. `stretch_to_uint8` with `StretchParams(cuts="percentile", lo=5, hi=95, scale=...)` **[v]**, the same cuts as the archive's
-   preview, so both sources look alike. `scale` is the largest integer factor that stays above `size`, Pillow does the rest.
+   preview, so both sources look alike. They are
+   calculated before binning, which reduces the noise. `scale` is the largest integer factor that stays above `size`, Pillow does the rest.
 3. Row order flipped: FITS has the first row at the bottom, Pillow at the top. `PillowHelper.from_image` doesn't flip **[v]**.
 4. Colour images have the colour as first axis **[v]**, `stretch_to_uint8` wants it last.
-5. NaN pixels become black. `compute_cuts` ignores them **[v]**, but the cast to `uint8` doesn't handle them.
+5. NaN pixels become black, before binning, so that one doesn't spoil its whole block. `compute_cuts` ignores them **[v]**, but the cast to `uint8` doesn't handle them.
 
 Parsing, stretching and encoding run in a thread (`run_in_executor`), see
 `../steering/blocking-sdk-calls-must-not-run-on-the-event-loop.md`. `vfs.read_image` parses the FITS file on the event loop **[v]**, so the
@@ -92,7 +94,7 @@ The module has no login and says so in its docs. With `host: localhost` nothing 
 
 - **Public:** a plain `proxy_pass`, like the webcams.
 - **With login:** nginx's `auth_request` asks a service of the site that already checks the Keycloak token, e.g. the portal's
-  `api/me/`, which only answers a user who is logged in **[v]**. nginx passes the `Authorization` header on to it **[i]**. Then neither the module nor the proxy has to check tokens:
+  `api/me/`, which only answers a user who is logged in **[v]**. nginx passes the `Authorization` header on to it **[v]**. Then neither the module nor the proxy has to check tokens:
 
 ```nginx
 location /latest-image/ {
@@ -109,7 +111,7 @@ location = /_auth {
 }
 ```
 
-  This is a sketch, not tested. Who gets in is then the portal's group. Projects are not checked: everyone with access sees the
+  Tested with nginx in front of the module and a stand-in for the portal, not yet with a real portal and Keycloak token. Who gets in is then the portal's group. Projects are not checked: everyone with access sees the
   latest image of any project.
 
 ## Alternatives considered
@@ -123,11 +125,12 @@ location = /_auth {
 
 ## Steps
 
-- [ ] **1. `render_preview`** with tests: size and aspect ratio, not enlarged, orientation, NaN, constant image, colour, `TRIMSEC`.
-- [ ] **2. Module** with tests: source and type filter, type from the header, only the newest is rendered, 404 before the first image,
+- [x] **1. `render_preview`** with tests: size and aspect ratio, not enlarged, orientation, NaN, constant image, colour, `TRIMSEC`.
+- [x] **2. Module** with tests: source and type filter, type from the header, only the newest is rendered, 404 before the first image,
       `id` of the last two, headers missing, failed download keeps the last image, no file name in any answer.
-- [ ] **3. Docs:** `docs/source/modules/pyobs.modules.image.rst`, with both proxy setups. CHANGELOG. Release.
-- [ ] **4. Measure** with a real 4k frame: time from the event to the served JPEG, and event loop delay.
+- [x] **3. Docs:** `docs/source/modules/pyobs.modules.image.rst`, with both proxy setups. CHANGELOG. (Release open.)
+- [x] **4. Measure** with a 4k frame: time from the event to the served JPEG, and event loop delay. Synthetic 4096x4096 frame, without
+      download: 0.2 to 0.4 s, event loop delayed by at most 36 ms. A real frame over the VFS follows in step 5.
 - [ ] **5. First site:** module config, proxy, then the `pyobs.json` entry from the app's plan. Test the login setup before other
       sites copy it.
 

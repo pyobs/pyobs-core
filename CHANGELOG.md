@@ -19,6 +19,8 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 - Master calibration filenames: new `FilenameFormatter` function `darktime` (`-60` or `-7p5` for darks, empty otherwise), used by `Reduction`'s default `filenames_calib`. **Master filenames change** for sites using the default. A configured pattern without the exposure time lets the dark masters of a night overwrite each other; `Reduction` now logs an error for that.
 - `Calibration` no longer logs ccdproc's "Negative values in array will be replaced with nan" for every frame. It warns only if a raw frame really has negative pixels, with their number.
+- `Calibration` took the bias level for photon noise, so the uncertainties were too large. **Uncertainties of calibrated frames (`UNCERT`) and flux errors (`fluxerr*`) get smaller**, data and fluxes stay the same. Frames that are already reduced keep the old values. Without a master bias nothing changes, except that negative raw pixels get the read noise instead of NaN.
+- The SEP aperture photometry added the photon noise a second time for images with uncertainties, which made `fluxerr*` too large, mostly for bright stars.
 
 ### Added
 

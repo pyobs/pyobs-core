@@ -9,6 +9,10 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Changed
+
+- `AstrometryDotNet` tries again once if the service does not answer within `timeout`, so it can take up to twice as long before it fails.
+
 ## [2.56.2] - 2026-12-27
 
 ### Fixed

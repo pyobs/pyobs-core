@@ -9,6 +9,10 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Fixed
+
+- `Calibration` calculated wrong uncertainties for integer raw frames without a master bias, if `DET-GAIN` was an integer (since 2.56.1).
+
 ## [2.56.1] - 2026-12-27
 
 ### Fixed

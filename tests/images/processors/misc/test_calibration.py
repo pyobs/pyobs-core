@@ -470,6 +470,17 @@ def test_calibrator_uncertainty_without_bias_uses_raw_values():
     np.testing.assert_allclose(calibrated.uncertainty, np.sqrt(1500 * 1.5 + 5.0**2), rtol=1e-5)
 
 
+def test_calibrator_uncertainty_of_integer_frame_does_not_overflow():
+    # 2 * 40000 does not fit into uint16
+    raw = _raw_image(1.0)
+    raw.data = np.full(raw.data.shape, 40000, dtype=np.uint16)
+    raw.header["DET-GAIN"], raw.header["DET-RON"] = 2, 5
+
+    calibrated = _CCDDataCalibrator(raw)()
+
+    np.testing.assert_allclose(calibrated.uncertainty, np.sqrt(2 * 40000 + 5.0**2), rtol=1e-5)
+
+
 def test_calibrator_propagates_uncertainty_of_masters():
     bias = _raw_image(1000.0)
     bias.uncertainty = np.full(bias.data.shape, 2.0, dtype=np.float32)

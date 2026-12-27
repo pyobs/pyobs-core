@@ -100,8 +100,9 @@ async def test_call_valid(mocker, mock_image):
     mock_image.header["EXPTIME"] = 1.0
     mock_image.header["ORIGNAME"] = "file.fits"
     mock_image.header["FNAME"] = "file.fits.fz"
+    mock_image.data = np.ones((2, 2), dtype=np.float32)
 
-    calib_image = Image()
+    calib_image = Image(np.ones((2, 2), dtype=np.float32))
     mocker.patch("ccdproc.ccd_process", return_value=calib_image)
     mocker.patch("pyobs.images.Image.from_ccddata", return_value=calib_image)
     mocker.patch("pyobs.images.Image.to_ccddata", return_value=calib_image)
@@ -429,7 +430,6 @@ def test_calibrator_no_warning_without_negative_pixels(caplog):
     calibrated = _CCDDataCalibrator(_raw_image(990.0), bias=_raw_image(1000.0))()
 
     assert np.all(calibrated.data < 0)
-    assert not np.any(np.isnan(calibrated.uncertainty))
     assert caplog.records == []
 
 
@@ -439,23 +439,41 @@ def test_calibrator_warns_about_negative_raw_pixels(caplog):
 
     calibrated = _CCDDataCalibrator(image, bias=_raw_image(1000.0))()
 
-    assert [(r.levelname, r.getMessage()) for r in caplog.records] == [
-        ("WARNING", "3 raw pixels are negative, their uncertainty is NaN.")
-    ]
-    # only the uncertainty is affected
-    assert np.count_nonzero(np.isnan(calibrated.uncertainty)) == 3
+    assert [(r.levelname, r.getMessage()) for r in caplog.records] == [("WARNING", "3 raw pixels are negative.")]
     np.testing.assert_allclose(calibrated.data[0, :3], -1003.0 * 1.5)
 
 
-def test_calibrator_keeps_other_root_messages(mocker, caplog):
-    def ccd_process(*args, **kwargs):
-        logging.warning("something else")
-        return _raw_image(1.0).to_ccddata()
+def test_calibrator_uncertainty_without_bias_level():
+    # 500 ADU above the bias at 1.5 e-/ADU, read noise 5 e-
+    calibrated = _CCDDataCalibrator(_raw_image(1500.0), bias=_raw_image(1000.0))()
 
-    mocker.patch("ccdproc.ccd_process", side_effect=ccd_process)
-    filters = list(logging.getLogger().filters)
+    np.testing.assert_allclose(calibrated.uncertainty, np.sqrt(500 * 1.5 + 5.0**2), rtol=1e-5)
 
-    _CCDDataCalibrator(_raw_image(1500.0))()
 
-    assert [r.getMessage() for r in caplog.records] == ["something else"]
-    assert logging.getLogger().filters == filters
+def test_calibrator_uncertainty_contains_dark_current():
+    dark = _raw_image(100.0)
+    calibrated = _CCDDataCalibrator(_raw_image(1500.0), bias=_raw_image(1000.0), dark=dark)()
+
+    np.testing.assert_allclose(calibrated.data, 400 * 1.5)
+    np.testing.assert_allclose(calibrated.uncertainty, np.sqrt(500 * 1.5 + 5.0**2), rtol=1e-5)
+
+
+def test_calibrator_uncertainty_below_bias_is_read_noise():
+    calibrated = _CCDDataCalibrator(_raw_image(990.0), bias=_raw_image(1000.0))()
+
+    np.testing.assert_allclose(calibrated.uncertainty, 5.0, rtol=1e-5)
+
+
+def test_calibrator_uncertainty_without_bias_uses_raw_values():
+    calibrated = _CCDDataCalibrator(_raw_image(1500.0))()
+
+    np.testing.assert_allclose(calibrated.uncertainty, np.sqrt(1500 * 1.5 + 5.0**2), rtol=1e-5)
+
+
+def test_calibrator_propagates_uncertainty_of_masters():
+    bias = _raw_image(1000.0)
+    bias.uncertainty = np.full(bias.data.shape, 2.0, dtype=np.float32)
+
+    calibrated = _CCDDataCalibrator(_raw_image(1500.0), bias=bias)()
+
+    np.testing.assert_allclose(calibrated.uncertainty, np.sqrt(500 * 1.5 + 5.0**2 + (2.0 * 1.5) ** 2), rtol=1e-5)

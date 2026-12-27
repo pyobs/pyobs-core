@@ -9,6 +9,12 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Fixed
+
+- `Scheduler` tries again after `retry_delay` seconds (default 60) if a run failed. Before, a failed upload, e.g. during a restart of the portal, left an almost empty schedule until something else triggered a new run.
+
+## [2.58.0] - 2026-12-27
+
 ### Added
 
 - `LatestImageServer` stores the latest image in the VFS (`/pyobs/modules/<module name>/latestimage.json`) and shows it

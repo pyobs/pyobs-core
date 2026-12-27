@@ -565,6 +565,60 @@ async def test_schedule_worker_schedules_and_submits_tasks(mocker) -> None:
     assert list(second_call_arg) == [obs2]
 
 
+async def _run_worker_with_uploads(mocker, scheduler: Scheduler, uploads: list[Exception | None], sleeps: int) -> list:
+    """Run the worker with the given results of add_observations() until the given number of sleeps is reached."""
+    scheduler._need_update = True
+    scheduler._initial_update_done = True
+    scheduler._schedule.get_current_observation = AsyncMock(return_value=None)
+    scheduler._schedule.clear_schedule = AsyncMock()
+    scheduler._schedule.add_observations = AsyncMock(side_effect=uploads)
+
+    delays: list[float] = []
+
+    async def fake_sleep(t: float) -> None:
+        delays.append(t)
+        if len(delays) >= sleeps:
+            raise asyncio.CancelledError()
+
+    mocker.patch("pyobs.modules.robotic.scheduler.asyncio.sleep", side_effect=fake_sleep)
+    with pytest.raises(asyncio.CancelledError):
+        await scheduler._schedule_worker()
+    return delays
+
+
+@pytest.mark.asyncio
+async def test_schedule_worker_tries_again_after_failed_upload(mocker) -> None:
+    # MONET/N 2026-12-27: portal was restarted while the schedule was uploaded, only the first task arrived
+    scheduler = make_scheduler(min_safety_time=1.0, retry_delay=42.0)
+    task = DummyTask(id=1, name="t1", duration=100)
+    obs1 = make_obs(task, "2024-01-01T00:00:00", "2024-01-01T00:05:00")
+    obs2 = make_obs(task, "2024-01-01T00:05:00", "2024-01-01T00:10:00")
+    scheduler._scheduler.schedule = make_async_gen([obs1, obs2])
+
+    # second upload fails, then everything works
+    uploads = [None, RuntimeError("HTTP 502"), None, None]
+    delays = await _run_worker_with_uploads(mocker, scheduler, uploads, sleeps=5)
+
+    # initial delay, retry delay, loop, loop after success, loop without another run
+    assert delays == [5, 42.0, 1, 1, 1]
+    assert scheduler._schedule.clear_schedule.await_count == 2
+    uploaded = [list(call.args[0]) for call in scheduler._schedule.add_observations.await_args_list]
+    assert uploaded == [[obs1], [obs2], [obs1], [obs2]]
+    assert scheduler._need_update is False
+
+
+@pytest.mark.asyncio
+async def test_schedule_worker_waits_between_repeated_failures(mocker) -> None:
+    scheduler = make_scheduler(min_safety_time=1.0, retry_delay=42.0)
+    task = DummyTask(id=1, name="t1", duration=100)
+    scheduler._scheduler.schedule = make_async_gen([make_obs(task, "2024-01-01T00:00:00", "2024-01-01T00:05:00")])
+
+    delays = await _run_worker_with_uploads(mocker, scheduler, [RuntimeError("HTTP 502")] * 5, sleeps=6)
+
+    assert delays == [5, 42.0, 1, 42.0, 1, 42.0]
+    assert scheduler._need_update is True
+
+
 @pytest.mark.asyncio
 async def test_schedule_worker_forwards_instrument_capabilities(mocker) -> None:
     scheduler = make_scheduler(min_safety_time=1.0)

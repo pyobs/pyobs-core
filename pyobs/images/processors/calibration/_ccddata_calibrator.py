@@ -87,8 +87,11 @@ class _CCDDataCalibrator:
         The dark current must stay in, it has photon noise as well. Without a bias its level is unknown, so the raw
         values are used as they are.
         """
-        gain, readnoise = self._image.header["DET-GAIN"], self._image.header["DET-RON"]
-        signal = self._image.data if self._bias is None else self._image.data - self._bias.data
+        # raw frames are usually uint16, which would overflow when multiplied with an integer gain
+        gain, readnoise = float(self._image.header["DET-GAIN"]), float(self._image.header["DET-RON"])
+        signal = self._image.data.astype(np.float64)
+        if self._bias is not None:
+            signal = signal - self._bias.data
         return cast(npt.NDArray[np.floating[Any]], np.sqrt(gain * np.maximum(signal, 0) + readnoise**2) / gain)
 
     def _warn_negative_values(self) -> None:

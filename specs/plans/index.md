@@ -463,5 +463,5 @@ Implementation plans, checklist-style. Newest at the bottom.
   level of master biases and darks with other nights, replay tool for flats, and distinct names for dark masters of
   different exposure times. **proposed** (Repos: pyobs-core, pyobs-pipeline, pyobs-archive)
 - [2026-12-27-latest-image-server.md](2026-12-27-latest-image-server.md): `LatestImageServer`, a module that serves the
-  latest image of a camera as JPEG via HTTP, first for the site overview in pyobs-web-client (#1275). **proposed**
+  latest image of a camera as JPEG via HTTP, first for the site overview in pyobs-web-client (#1275). **phase 1 implemented, not released**
   (Repos: pyobs-core)

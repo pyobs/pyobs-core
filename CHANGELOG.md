@@ -9,6 +9,8 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+## [2.57.0] - 2026-12-27
+
 ### Added
 
 - `LatestImageServer` module: serves the latest image of one or more cameras as JPEG via HTTP, with a short JSON description (time, object, filter, exposure time). Meant to run behind a reverse proxy, it has no login of its own (#1275).

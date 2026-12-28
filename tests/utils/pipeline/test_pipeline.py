@@ -230,3 +230,53 @@ async def test_create_master_passes_keep_uncertainty() -> None:
     assert (await pipeline.create_master_dark(images, bias, keep_uncertainty=True)).safe_uncertainty is not None
     assert (await pipeline.create_master_flat(images, bias, keep_uncertainty=True)).safe_uncertainty is not None
     assert (await pipeline.create_master_flat(images, bias)).safe_uncertainty is None
+
+
+def _calib_stack(levels: list[float], noise: float = 3.0) -> list[Image]:
+    """Raw frames with integer values, as from a camera."""
+    rng = np.random.default_rng(1)
+    images = []
+    for i, level in enumerate(levels):
+        image = Image(data=np.round(rng.normal(level, noise, (100, 100))).astype(np.float32))
+        image.header["FNAME"] = f"raw{i}.fits"
+        images.append(image)
+    return images
+
+
+def test_combine_calib_images_clips_bad_frame() -> None:
+    master = Pipeline._combine_calib_images(_calib_stack([410.0] + [36.0] * 9))
+
+    assert np.median(master.data) == pytest.approx(36.0, abs=0.5)
+
+
+def test_combine_calib_images_clips_cosmic_ray() -> None:
+    images = _calib_stack([36.0] * 10)
+    assert images[3].data is not None
+    images[3].data[50, 50] = 5000.0
+
+    master = Pipeline._combine_calib_images(images)
+
+    assert master.data[50, 50] == pytest.approx(36.0, abs=5.0)
+
+
+def test_combine_calib_images_keeps_good_values() -> None:
+    images = _calib_stack([36.0] * 10, noise=1.0)
+    stack = np.array([image.data for image in images])
+    # in some pixels most values are the same, so that their own deviation is zero
+    assert np.any(np.median(np.abs(stack - np.median(stack, axis=0)), axis=0) == 0)
+
+    master = Pipeline._combine_calib_images(images)
+
+    changed = ~np.isclose(master.data, stack.mean(axis=0), atol=1e-3)
+    assert changed.mean() < 0.005
+
+
+def test_combine_calib_images_ignores_nan() -> None:
+    images = _calib_stack([36.0] * 10)
+    assert images[0].data is not None
+    images[0].data[10, 10] = np.nan
+
+    master = Pipeline._combine_calib_images(images)
+
+    assert np.isfinite(master.data).all()
+    assert master.data[10, 10] == pytest.approx(36.0, abs=5.0)

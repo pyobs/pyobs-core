@@ -8,6 +8,8 @@ from typing import Any
 import astropy.units as u
 import ccdproc
 import numpy as np
+import numpy.typing as npt
+from astropy.stats import mad_std
 
 from pyobs.images import Image, ImageProcessor
 from pyobs.mixins.pipeline import PipelineMixin
@@ -17,6 +19,17 @@ from pyobs.utils.enums import ImageType
 from pyobs.utils.time import Time
 
 log = logging.getLogger(__name__)
+
+
+def _clip_deviation(data: npt.NDArray[Any], axis: int | None = None) -> npt.NDArray[Any]:
+    """Deviation for clipping a stack of frames: scaled median absolute deviation, at least that of a typical pixel.
+
+    With the standard deviation, an outlier can never be clipped in a small stack, since it raises the deviation itself:
+    among N values, none is more than (N-1)/sqrt(N) sigma from the mean, i.e. 2.85 for 10 frames. The lower limit is for
+    pixels in which most values happen to be the same (raw data are integers), which would lose all others.
+    """
+    deviation = np.asarray(mad_std(data, axis=axis, ignore_nan=True))
+    return np.asarray(np.fmax(deviation, np.nanmedian(deviation)))
 
 
 class Pipeline(Object, PipelineMixin):
@@ -86,6 +99,8 @@ class Pipeline(Object, PipelineMixin):
             sigma_clip=True,
             sigma_clip_low_thresh=5,
             sigma_clip_high_thresh=5,
+            sigma_clip_func=np.nanmedian,
+            sigma_clip_dev_func=_clip_deviation,
             mem_limit=2e9,
             unit="adu",
             combine_uncertainty_function=np.ma.std if keep_uncertainty else None,

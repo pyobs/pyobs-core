@@ -690,7 +690,8 @@ async def test_report_only_keeps_the_frame(tmp_path: Path) -> None:
     archive, masters, events = await run_darks(tmp_path, [47, 8079, 47, 47], flag_invalid_frames=False)
 
     assert archive.flagged == []
-    assert np.median(masters[0].data) > 1000
+    assert "dark1" in [masters[0].header[f"L1AVG{i:03d}"] for i in range(1, 5)]
+    assert np.median(masters[0].data) == 30  # its pixels are clipped
     assert [(e.dropped, e.flagged) for e in events] == [(False, False)]
 
 

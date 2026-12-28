@@ -12,6 +12,7 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 ### Fixed
 
 - `Scheduler` tries again after `retry_delay` seconds (default 60) if a run failed. Before, a failed upload, e.g. during a restart of the portal, left an almost empty schedule until something else triggered a new run.
+- Outliers are now clipped when raw frames are combined into a master bias, dark or flat. Before, the limit of 5 standard deviations could never be exceeded with fewer than 27 frames, so a single bad frame shifted the whole master and cosmic rays stayed in it. The deviation is now the median absolute deviation from the median, but at least that of a typical pixel.
 
 ## [2.58.0] - 2026-12-27
 

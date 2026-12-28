@@ -13,7 +13,6 @@ from astropy.io.fits import ImageHDU, table_to_hdu
 from astropy.io.fits.verify import VerifyWarning
 from astropy.nddata import CCDData, StdDevUncertainty
 from astropy.table import Table
-from numpy.typing import NDArray
 
 import pyobs.utils.exceptions as exc
 from pyobs.utils.fits import FilenameFormatter, parse_section_bounds
@@ -494,47 +493,19 @@ class Image:
     def to_jpeg(self, vmin: float | None = None, vmax: float | None = None) -> bytes:
         """Returns a JPEG image created from this image.
 
+        Args:
+            vmin: Lower display cut, or None to use the 5th percentile.
+            vmax: Upper display cut, or None to use the 95th percentile.
+
         Returns:
             The image.
         """
+        from pyobs.utils.preview import render_preview
 
-        # import PIL Image
-        import PIL.Image
-
-        # check data
         if self._data is None:
             raise ValueError("No data in image.")
 
-        # copy data
-        data: NDArray[Any] = np.copy(self._data)
-
-        # no vmin/vmax?
-        if vmin is None or vmax is None:
-            flattened = sorted(data.flatten())
-            vmin = flattened[int(0.05 * len(flattened))]
-            vmax = flattened[int(0.95 * len(flattened))]
-            if vmin is None or vmax is None:
-                raise ValueError("Could not determine vmin/vmax.")
-
-        # Clip data to brightness limits
-        data[data > vmax] = vmax
-        data[data < vmin] = vmin
-
-        # Scale data to range [0, 1]
-        value_range = vmax - vmin
-        data = (data - vmin) / value_range if value_range != 0 else np.zeros_like(data)
-
-        # Convert to 8-bit integer
-        data = (255 * data).astype(np.uint8)
-
-        # Invert y axis
-        data = data[::-1, :]
-
-        # create image from data array
-        image = PIL.Image.fromarray(data, "L")
-        with io.BytesIO() as bio:
-            image.save(bio, format="jpeg")
-            return bio.getvalue()
+        return render_preview(self, size=None, vmin=vmin, vmax=vmax)
 
     def set_meta(self, meta: Any) -> None:
         """Sets meta information, storing it under it class.

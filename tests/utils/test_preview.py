@@ -111,3 +111,27 @@ def test_trimsec(color: bool) -> None:
 def test_unknown_shape_raises() -> None:
     with pytest.raises(ValueError):
         render_preview(Image(np.zeros(100)))
+
+
+def test_size_none_keeps_full_resolution() -> None:
+    assert decode(render_preview(Image(gradient(1000, 1200)), size=None)).shape == (1000, 1200)
+
+
+def test_invalid_size_raises() -> None:
+    with pytest.raises(ValueError):
+        render_preview(Image(gradient(10, 10)), size=0)
+
+
+def test_manual_cuts() -> None:
+    data = np.full((20, 20), 500.0, dtype=np.float32)
+    out = decode(render_preview(Image(data), size=None, vmin=0.0, vmax=1000.0))
+    assert 125 <= out.mean() <= 131
+
+
+def test_single_sided_cuts() -> None:
+    data = gradient(100, 100).astype(np.float32)
+    out_lo = decode(render_preview(Image(data), size=None, vmin=0.0))
+    out_hi = decode(render_preview(Image(data), size=None, vmax=2000.0))
+    assert out_lo.shape == (100, 100)
+    assert out_hi.shape == (100, 100)
+    assert out_hi[:10].mean() < 150

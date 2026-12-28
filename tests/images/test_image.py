@@ -489,9 +489,40 @@ def test_to_jpeg_w_vmin(mocker, mock_image):
     jpeg_image = image.to_jpeg(0.5, 1.5)
     assert isinstance(jpeg_image, bytes)
 
-    data = (255 / 2 * mock_image).astype(np.uint8)
+    data = (255 / 2 * mock_image + 0.5).astype(np.uint8)
 
     np.testing.assert_array_equal(spy.spy_return, data)
+
+
+def test_to_jpeg_color():
+    data = np.zeros((3, 60, 80), dtype=np.uint16)
+    data[0, 30:] = 1000
+    jpeg_image = Image(data).to_jpeg()
+
+    im = PIL.Image.open(io.BytesIO(jpeg_image))
+    assert im.format == "JPEG"
+    arr = np.asarray(im)
+    assert arr.shape == (60, 80, 3)
+
+
+def test_to_jpeg_nan(recwarn):
+    data = np.linspace(0.0, 100.0, 400, dtype=np.float32).reshape(20, 20)
+    data[0, 0] = np.nan
+    data[0, 1] = np.inf
+    jpeg_image = Image(data).to_jpeg()
+
+    im = PIL.Image.open(io.BytesIO(jpeg_image))
+    assert im.format == "JPEG"
+    assert np.asarray(im).shape == (20, 20)
+    assert not [w for w in recwarn if issubclass(w.category, RuntimeWarning)]
+
+
+def test_to_jpeg_full_size():
+    data = np.zeros((900, 1000), dtype=np.uint16)
+    jpeg_image = Image(data).to_jpeg()
+
+    im = PIL.Image.open(io.BytesIO(jpeg_image))
+    assert im.size == (1000, 900)
 
 
 def test_set_meta():

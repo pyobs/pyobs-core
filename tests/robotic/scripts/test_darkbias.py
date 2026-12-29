@@ -453,6 +453,19 @@ async def test_only_uses_exptimes_from_its_own_binning() -> None:
     assert calls == [600.0, 30.0]
 
 
+@pytest.mark.parametrize(
+    "instrument, expected",
+    [(None, [600.0, 60.0, 30.0]), ("kb03", [600.0, 30.0]), ("sz01", [60.0]), ("ef01", [])],
+)
+def test_only_uses_exptimes_from_its_own_instrument(instrument: str | None, expected: list[float]) -> None:
+    script = make_script(
+        match_science_exptimes=True, archive=_FakeArchive(), site="siteA", night="2024-01-01", instrument=instrument
+    )
+    by_combo = {("kb03", "1x1"): [30.0, 600.0], ("kb03", "2x2"): [90.0], ("sz01", "1x1"): [60.0]}
+
+    assert script._flatten_matching_exptimes(by_combo) == expected
+
+
 @pytest.mark.asyncio
 async def test_no_science_exptimes_takes_nothing() -> None:
     archive = _FakeArchive(exptimes=[])

@@ -337,9 +337,9 @@ class FlatFielder(Object):
         else:
             future_track = None
 
-        # get filter from first step and set it
+        # get filter from first step and set it, a camera without a filter wheel only has the name
         future_filter: asyncio.Task[Any] | Future
-        if self._cur_filter is not None:
+        if self._cur_filter is not None and filters is not None:
             async with self.proxy(filters, IFilters) as fltr:
                 log.info("Setting filter to %s...", self._cur_filter)
                 future_filter = asyncio.create_task(fltr.set_filter(self._cur_filter))

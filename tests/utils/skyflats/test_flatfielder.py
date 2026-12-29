@@ -642,6 +642,21 @@ async def test_init_system_points_telescope_and_sets_filter_when_configured() ->
     assert ff._state == FlatFielder.State.WAITING
 
 
+@pytest.mark.asyncio
+async def test_init_system_ignores_filter_name_without_filter_wheel() -> None:
+    ff = make_flatfielder(observer=make_twilight_observer(10.0, 5.0))
+    ff._initial_check = MagicMock(return_value=True)
+    ff._get_bias = AsyncMock(return_value=0.0)
+    ff._comm.safe_proxy = MagicMock(return_value=make_proxy_cm(None))
+    ff._comm.proxy = MagicMock()
+    ff._cur_filter = "RGB"
+
+    await ff._init_system("telescope", "camera")
+
+    ff._comm.proxy.assert_not_called()
+    assert ff._state == FlatFielder.State.WAITING
+
+
 # ── _flat_field ─────────────────────────────────────────────────────────────
 
 

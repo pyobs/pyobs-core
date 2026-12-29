@@ -247,10 +247,6 @@ class FlatField(Module, IFlatField, IBinning, IFilters):
                     filter_name=self._filter,
                 )
 
-            # stop telescope
-            log.info("Stopping telescope...")
-            async with self.proxy(self._telescope, ITelescope) as telescope:
-                await telescope.stop_motion()
             log.info("Flat-fielding finished.")
 
             # return number of taken images

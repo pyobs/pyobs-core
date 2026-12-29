@@ -51,7 +51,8 @@ class DarkBiasScript(Script):
       ``dark_min_exptime`` (5 s, per ADR 0015) are dropped, near-duplicates are
       tolerance-grouped (1 %), and only exptimes used at the script's own
       ``binning`` are kept -- the script exposes at exactly one binning and never
-      loops over binnings.
+      loops over binnings. If a site has several cameras, set ``instrument`` to only
+      match the frames of this one.
 
     Example configs:
 
@@ -89,6 +90,7 @@ class DarkBiasScript(Script):
         count: 10
         match_science_exptimes: true
         site: bsh
+        instrument: kb03    # optional; INSTRUME of this camera, defaults to all of the site
         night: 2026-09-01   # optional; defaults to the just-ended night via the observer
         archive:
           class: pyobs.robotic.utils.archive.pyobs_archive.PyobsArchive
@@ -133,6 +135,11 @@ class DarkBiasScript(Script):
     site: str | None = Field(
         default=None, description="Site code to query the archive for. Required when match_science_exptimes=True."
     )
+    instrument: str | None = Field(
+        default=None,
+        description="Instrument code (INSTRUME in the FITS header) to derive science exptimes for. Leave empty to use "
+        "the frames of all instruments at the site. Only used when match_science_exptimes=True.",
+    )
     night: str | None = Field(
         default=None,
         description="Night to derive science exptimes for (Archive.list_frames(night=...) format). Defaults to "
@@ -168,15 +175,22 @@ class DarkBiasScript(Script):
 
     def _flatten_matching_exptimes(self, by_combo: dict[tuple[str, str], list[float]]) -> list[float]:
         """Narrows science_exptimes_for_night's per-(instrument, binning) result to this
-        script's own binning, and unions across instruments at that binning.
+        script's own binning and instrument. Without an instrument, unions across all of them.
 
         This script exposes at one binning (self.binning) for one camera; unioning across
         every instrument/binning combination indiscriminately would hand it exptimes no science
-        frame at its own binning ever used. Filtering by instrument too isn't possible here --
-        the archive's INSTRUME code isn't available as a DarkBiasScript config field.
+        frame at its own binning ever used.
         """
         binning = self._binning_str()
-        return sorted({e for (_, b), values in by_combo.items() if b == binning for e in values}, reverse=True)
+        return sorted(
+            {
+                e
+                for (instrument, b), values in by_combo.items()
+                if b == binning and self.instrument in (None, instrument)
+                for e in values
+            },
+            reverse=True,
+        )
 
     async def can_run(self, data: TaskData | None) -> bool:
         """Whether this config can currently run.

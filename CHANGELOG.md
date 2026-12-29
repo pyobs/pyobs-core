@@ -9,8 +9,14 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Added
+
+- `DarkBiasScript` has an optional `instrument`. With `match_science_exptimes`, it then only takes darks for the exposure times of this instrument, instead of those of all cameras at the site.
+- `FlatField` has a new option `stop_telescope` (default true). Disable it for a second camera that takes flat-fields at the same time on the same mount.
+
 ### Fixed
 
+- `FlatFielder` no longer fails if a filter name is given for a camera without a filter wheel.
 - `Scheduler` tries again after `retry_delay` seconds (default 60) if a run failed. Before, a failed upload, e.g. during a restart of the portal, left an almost empty schedule until something else triggered a new run.
 - Outliers are now clipped when raw frames are combined into a master bias, dark or flat. Before, the limit of 5 standard deviations could never be exceeded with fewer than 27 frames, so a single bad frame shifted the whole master and cosmic rays stayed in it. The deviation is now the median absolute deviation from the median, but at least that of a typical pixel.
 

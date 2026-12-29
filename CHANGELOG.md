@@ -9,6 +9,10 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Fixed
+
+- The first FITS header of a module no longer blocks the event loop while all installed packages are scanned for their versions. The result of the scan at startup is now used.
+
 ## [2.59.0] - 2026-12-29
 
 ### Added

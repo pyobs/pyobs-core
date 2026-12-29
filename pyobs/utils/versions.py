@@ -52,7 +52,7 @@ def loaded_pyobs_packages(sys_modules: Mapping[str, object] | None = None) -> di
 _version_cache: dict[str, str] | None = None
 
 
-def _cached_loaded_pyobs_packages() -> dict[str, str]:
+def cached_loaded_pyobs_packages() -> dict[str, str]:
     """Process-global, computed once: every module in one process sees the same loaded packages."""
 
     global _version_cache
@@ -75,9 +75,9 @@ def version_fits_headers(module_name: str, packages: Mapping[str, str] | None = 
         overflows the 80-char FITS card even for common name lengths.
     """
 
-    versions = packages if packages is not None else _cached_loaded_pyobs_packages()
+    versions = packages if packages is not None else cached_loaded_pyobs_packages()
     prefix = module_name.upper()
     return {f"HIERARCH {prefix} VERSION {pkg.upper()}": FitsHeaderEntry(ver, "") for pkg, ver in versions.items()}
 
 
-__all__ = ["loaded_pyobs_packages", "version_fits_headers"]
+__all__ = ["cached_loaded_pyobs_packages", "loaded_pyobs_packages", "version_fits_headers"]

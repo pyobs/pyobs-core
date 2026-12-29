@@ -126,8 +126,8 @@ def test_cached_loaded_pyobs_packages_computed_once(monkeypatch) -> None:
 
     monkeypatch.setattr(versions_module, "loaded_pyobs_packages", fake_loaded_pyobs_packages)
 
-    first = versions_module._cached_loaded_pyobs_packages()
-    second = versions_module._cached_loaded_pyobs_packages()
+    first = versions_module.cached_loaded_pyobs_packages()
+    second = versions_module.cached_loaded_pyobs_packages()
 
     assert first == second == {"pyobs-core": "1.0"}
     assert len(calls) == 1

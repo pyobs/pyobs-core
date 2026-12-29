@@ -22,7 +22,7 @@ from pyobs.utils import control, diagnostics, shutdown
 from pyobs.utils.config import pre_process_yaml
 from pyobs.utils.extras import missing_extra_message
 from pyobs.utils.logging.context import ModuleNameFilter
-from pyobs.utils.versions import loaded_pyobs_packages
+from pyobs.utils.versions import cached_loaded_pyobs_packages
 
 # just init logger with something here, will be overwritten in __init__
 log = logging.getLogger(__name__)
@@ -701,9 +701,10 @@ class Application:
             # reading the log/journal); both construction paths have finished importing everything
             # by this point. Guarded like the IERS priming above: metadata scanning can raise on
             # any installed distribution with broken dist-info, and that's not worth aborting
-            # startup over.
+            # startup over. The scan can take more than a second, so use the cached version: this
+            # way the first FITS header does not repeat it while the module is running.
             try:
-                packages = self._packages = loaded_pyobs_packages()
+                packages = self._packages = cached_loaded_pyobs_packages()
                 log.info("Loaded pyobs packages: %s", ", ".join(f"{k}={v}" for k, v in packages.items()))
             except Exception:
                 log.warning("Could not determine loaded pyobs package versions, continuing anyway.", exc_info=True)

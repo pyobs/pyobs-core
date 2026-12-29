@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+import pyobs.utils.versions as versions_module
 from pyobs.application import Application
 from pyobs.modules import Module
 
@@ -135,6 +136,23 @@ async def test_main_resolves_module_from_factory_and_runs_it() -> None:
     module.startup.assert_awaited_once()
     module.main.assert_awaited_once()
     module.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_main_scans_packages_before_first_fits_header(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scan of all installed packages is slow, so FITS headers must use the one from startup."""
+    scan = MagicMock(return_value={"pyobs-core": "1.0"})
+    monkeypatch.setattr(versions_module, "_version_cache", None)
+    monkeypatch.setattr(versions_module, "loaded_pyobs_packages", scan)
+    module = MagicMock(spec=Module)
+    module.main = AsyncMock(side_effect=lambda: versions_module.version_fits_headers("cam"))
+
+    app = make_bare_application(_module=module)
+    await app._main()
+
+    module.main.assert_awaited_once()
+    scan.assert_called_once()
+    assert app._packages == {"pyobs-core": "1.0"}
 
 
 @pytest.mark.asyncio

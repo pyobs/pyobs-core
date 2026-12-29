@@ -12,7 +12,10 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 ### Added
 
 - `DarkBiasScript` has an optional `instrument`. With `match_science_exptimes`, it then only takes darks for the exposure times of this instrument, instead of those of all cameras at the site.
-- `FlatField` has a new option `stop_telescope` (default true). Disable it for a second camera that takes flat-fields at the same time on the same mount.
+
+### Changed
+
+- `FlatField` no longer stops the telescope at the end of a series, so that two cameras on the same mount can take flat-fields at the same time. The flat-field pointing does not track, so there was nothing to stop. If the module is started while the telescope is tracking, it now keeps tracking.
 
 ### Fixed
 

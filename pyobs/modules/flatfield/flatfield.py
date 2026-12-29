@@ -51,7 +51,6 @@ class FlatField(Module, IFlatField, IBinning, IFilters):
         flat_fielder: dict[str, Any] | FlatFielder,
         filters: str | IFilters | None = None,
         log_file: str | None = None,
-        stop_telescope: bool = True,
         **kwargs: Any,
     ):
         """Initialize a new flat fielder.
@@ -62,8 +61,6 @@ class FlatField(Module, IFlatField, IBinning, IFilters):
             flat_fielder: Flat field object to use.
             filters: Name of IFilters, if any.
             log_file: Name of file to store flat field log in.
-            stop_telescope: Whether to stop the telescope at the end of each series. Disable this, if another module
-                takes flat-fields with the same telescope at the same time.
         """
         Module.__init__(self, **kwargs)
 
@@ -71,7 +68,6 @@ class FlatField(Module, IFlatField, IBinning, IFilters):
         self._telescope = telescope
         self._camera = camera
         self._filter_wheel = filters
-        self._stop_telescope = stop_telescope
         self._abort = asyncio.Event()
         self._running = False
 
@@ -251,11 +247,6 @@ class FlatField(Module, IFlatField, IBinning, IFilters):
                     filter_name=self._filter,
                 )
 
-            # stop telescope
-            if self._stop_telescope:
-                log.info("Stopping telescope...")
-                async with self.proxy(self._telescope, ITelescope) as telescope:
-                    await telescope.stop_motion()
             log.info("Flat-fielding finished.")
 
             # return number of taken images

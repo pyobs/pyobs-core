@@ -318,7 +318,7 @@ async def test_flat_field_returns_when_aborted_mid_run() -> None:
 
 
 @pytest.mark.asyncio
-async def test_flat_field_completes_and_stops_telescope() -> None:
+async def test_flat_field_completes_without_stopping_telescope() -> None:
     ff = make_flatfield()
     telescope = _ready_telescope()
     ff._comm.proxy = MagicMock(return_value=make_proxy_cm(telescope))
@@ -333,7 +333,7 @@ async def test_flat_field_completes_and_stops_telescope() -> None:
     ff._flat_fielder.assert_awaited_once_with(
         "telescope", "camera", count=5, binning=(1, 1), filters=None, filter_name=None
     )
-    telescope.stop_motion.assert_awaited_once()
+    telescope.stop_motion.assert_not_awaited()
 
 
 # ── abort ───────────────────────────────────────────────────────────────────

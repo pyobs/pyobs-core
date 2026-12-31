@@ -34,6 +34,8 @@ Living architecture/design docs, one per feature or subsystem. Kept around after
 - [guiding-raw-stream.md](guiding-raw-stream.md): `AutoGuiding` consuming `/video.raw` instead of
   `grab_data()`, discarding frames exposed during corrections. *implemented (PR #926), untested on
   hardware* (2026-09-29)
+- [handover.md](handover.md): `Handover` module and `IHandover`, which take devices out of service to unplug them, and
+  bring them back. *implemented, not released* (2026-12-31; Repos: pyobs-core, pyobs-web-admin, pyobs-web-client)
 - [icamera_iexposure.md](icamera_iexposure.md) — decouple camera identity from exposure-progress
   state. *implemented, closed* (#437)
 - [idatasequence.md](idatasequence.md) — server-side counted data sequences. *implemented,

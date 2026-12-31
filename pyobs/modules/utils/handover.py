@@ -4,7 +4,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pyobs.interfaces import (
     CoolingState,
@@ -23,11 +23,13 @@ from pyobs.interfaces import (
     ITemperatures,
 )
 from pyobs.modules import Module
-from pyobs.robotic import Reservation, TaskArchive
 from pyobs.utils import exceptions as exc
 from pyobs.utils.enums import ExposureStatus, ModuleState
 from pyobs.utils.time import Time
 from pyobs.utils.webadmin import WebAdmin
+
+if TYPE_CHECKING:
+    from pyobs.robotic import Reservation, TaskArchive
 
 log = logging.getLogger(__name__)
 
@@ -118,7 +120,12 @@ class Handover(Module, IHandover):
         self._robot = robot
         self._temperature_tolerance = temperature_tolerance
         self._interval = interval
-        self._task_archive = self.add_child_object(tasks, TaskArchive) if tasks is not None else None
+        self._task_archive: TaskArchive | None = None
+        if tasks is not None:
+            # needs pyobs-core[full], and must not keep the other modules in this package from being imported without it
+            from pyobs.robotic import TaskArchive
+
+            self._task_archive = self.add_child_object(tasks, TaskArchive)
 
         # what we are working towards, HandoverStatus.RELEASED or HandoverStatus.IN_SERVICE
         self._goal = HandoverStatus.IN_SERVICE

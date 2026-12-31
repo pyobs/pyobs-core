@@ -9,6 +9,10 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Fixed
+
+- Modules in `pyobs.modules.utils` (e.g. `Telegram`, `Trigger`, `Kiosk`) can be used again without `pyobs-core[full]`. In 2.62.0 they failed with "No module named 'astropydantic'". `Handover` only needs it for reservations.
+
 ## [2.62.0] - 2026-12-31
 
 ### Added

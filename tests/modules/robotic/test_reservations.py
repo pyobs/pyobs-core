@@ -126,17 +126,18 @@ class Setup:
     [
         ([], True),
         (None, False),  # not known yet
-        ([reservation(60, 120)], True),
-        ([reservation(20, 120)], False),
-        ([reservation(60, 120, unplugged=True, warmup=45)], False),
-        ([reservation(10, 12)], False),  # within the task
-        ([reservation(-10, 20)], False),
-        ([reservation(-60, -1, unplugged=True)], True),
-        ([reservation(29.8, 60)], True),  # ends a few seconds late, since it started late
+        ([dict(start=60, end=120)], True),
+        ([dict(start=20, end=120)], False),
+        ([dict(start=60, end=120, unplugged=True, warmup=45)], False),
+        ([dict(start=10, end=12)], False),  # within the task
+        ([dict(start=-10, end=20)], False),
+        ([dict(start=-60, end=-1, unplugged=True)], True),
+        ([dict(start=29.8, end=60)], True),  # ends a few seconds late, since it started late
     ],
 )
 async def test_mastermind_starts_no_task_into_reservation(mocker: Any, reservations: Any, starts: bool) -> None:
-    s = Setup(reservations)
+    # created here, since parameters are created when pytest collects the tests, which can be minutes earlier
+    s = Setup(None if reservations is None else [reservation(**r) for r in reservations])
     await s.run(mocker)
     assert s.started is starts
     assert s.mm._paused is False

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from functools import partial
 from typing import Any
 
 import astropy.units as u
@@ -26,6 +27,8 @@ from pyobs.robotic import (
 )
 from pyobs.robotic.scheduler.targets import Target
 from pyobs.utils import exceptions as exc
+from pyobs.utils.enums import ModuleState
+from pyobs.utils.parallel import run_abortable
 from pyobs.utils.time import Time
 from pyobs.utils.versions import version_fits_headers
 
@@ -51,6 +54,7 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
         allowed_late_start: int = 300,
         allowed_overrun: int | None = 300,
         after_task_sleep: int = 0,
+        pause_on_local: str | list[str] | None = None,
         **kwargs: Any,
     ):
         """Initialize a new auto focus system.
@@ -60,6 +64,9 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
             allowed_late_start: Allowed seconds to start late.
             allowed_overrun: Allowed time for a task to exceed its window in seconds, after which it is aborted.
                 None disables the check.
+            pause_on_local: Name(s) of modules, e.g. the telescope. If one of them goes to local mode, i.e. somebody
+                on site takes control, the running task is aborted and no new one is started. The mastermind then stays
+                paused, also after a restart and after the module has left local mode, until start() is called.
         """
         Module.__init__(self, **kwargs)
 
@@ -68,6 +75,9 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
         self._allowed_overrun = allowed_overrun
         self._running = False
         self._after_task_sleep = after_task_sleep
+        self._pause_on_local = [pause_on_local] if isinstance(pause_on_local, str) else list(pause_on_local or [])
+        self._paused = False
+        self._abort_task = asyncio.Event()
         self._cant_run_reason: str | None = None
         self._next_observation: Observation | None = None
         self._project_priority: float | None = None
@@ -90,6 +100,10 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
 
         # per-night observation counter
         self._obsnum_cache = f"/pyobs/modules/{self.name}/obsnum.yaml"
+
+        # remembers a pause because of local mode over a restart
+        self._paused_cache = f"/pyobs/modules/{self.name}/paused.yaml"
+        self._paused_lock = asyncio.Lock()
 
     async def _next_obsnum(self) -> str:
         """Compute and persist the next per-night observation number.
@@ -151,8 +165,58 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
             await self.comm.register_event(TaskFinishedEvent)
             await self.comm.register_event(TaskSkippedEvent)
 
-        # start
+        # start, unless paused by local mode before the restart
         self._running = True
+        if self._pause_on_local:
+            if await self._load_paused():
+                log.warning("Still paused since local mode, waiting for start().")
+                self._set_paused("Paused because of local mode, waiting for start().")
+            for module in self._pause_on_local:
+                await self.comm.subscribe_presence(module, partial(self._on_presence, module))
+        await self.comm.set_state(IRunning, RunningState(running=self._running))
+        await self._publish_robotic_state()
+
+    async def _load_paused(self) -> bool:
+        """Whether the mastermind was paused by local mode before the restart. If the file cannot be read for another
+        reason than that it does not exist, it counts as paused: somebody might be at the telescope."""
+        try:
+            cache = await self.vfs.read_yaml(self._paused_cache)
+            return bool(cache.get("paused", False)) if cache is not None else False
+        except (FileNotFoundError, IndexError):
+            # IndexError: see _next_obsnum()
+            return False
+        except Exception:
+            log.exception("Could not read %s, staying paused.", self._paused_cache)
+            return True
+
+    async def _save_paused(self) -> None:
+        """Store the current pause for the next start. Never raises."""
+        # one at a time and always the current value, so that the last change wins
+        async with self._paused_lock:
+            try:
+                await self.vfs.write_yaml(self._paused_cache, {"paused": self._paused})
+            except Exception:
+                log.exception("Could not write %s, a restart would not remember the pause.", self._paused_cache)
+
+    def _set_paused(self, reason: str) -> None:
+        """Start no new task and abort the running one."""
+        self._paused = True
+        self._running = False
+        self._next_observation = None
+        self._cant_run_reason = reason
+        self._abort_task.set()
+
+    def _on_presence(self, module: str, state: ModuleState, error_string: str) -> None:
+        """Pause if one of the watched modules goes to local mode."""
+        if state != ModuleState.LOCAL or self._paused:
+            return
+        log.warning("Module %s is in local mode, pausing until start() is called.", module)
+        self._set_paused(f"Paused because {module} was set to local mode, waiting for start().")
+        self._pause_task = asyncio.create_task(self._announce_pause())
+
+    async def _announce_pause(self) -> None:
+        """Store and publish the pause."""
+        await self._save_paused()
         await self.comm.set_state(IRunning, RunningState(running=self._running))
         await self._publish_robotic_state()
 
@@ -205,8 +269,25 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
             log.exception("Could not abort stale observations.")
 
     async def start(self, **kwargs: Any) -> None:
-        """Starts a service."""
+        """Starts a service. Also ends a pause because of local mode, see pause_on_local.
+
+        Raises:
+            ModuleLocalError: If one of the modules in pause_on_local is still in local mode.
+        """
+        for module in self._pause_on_local:
+            client_state = self.comm.get_client_state(module)
+            if client_state is not None and client_state[0] == ModuleState.LOCAL:
+                raise exc.ModuleLocalError(f"Cannot start, module {module} is in local mode.")
+
         log.info("Starting robotic system...")
+        if self._paused:
+            self._paused = False
+            self._cant_run_reason = None
+            self._abort_task.clear()
+            await self._save_paused()
+            if self._paused:
+                # went to local mode again in the meantime
+                raise exc.ModuleLocalError("Cannot start, went to local mode again.")
         self._running = True
         await self.comm.set_state(IRunning, RunningState(running=self._running))
         await self._publish_robotic_state()
@@ -314,6 +395,10 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
                 await asyncio.sleep(10)
                 continue
 
+            # paused while looking for a task?
+            if self._paused:
+                continue
+
             # task can run — clear stored reason
             self._cant_run_reason = None
             self._next_observation = None
@@ -381,7 +466,7 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
                 deadline = (window_end + self._allowed_overrun * u.second - Time.now()).to_value("second")
             try:
                 async with asyncio.timeout(deadline) as timeout:
-                    await self._task_runner.run_task(self._task, self._task_target)
+                    await self._run_task(self._task, self._task_target)
             except Exception as e:
                 if isinstance(e, TimeoutError) and timeout.expired():
                     log.warning(
@@ -389,6 +474,9 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
                         self._task.name,
                         self._allowed_overrun,
                     )
+                    state = ObservationState.ABORTED
+                elif isinstance(e, exc.ModuleLocalError):
+                    log.warning("Task %s aborted: %s", self._task.name, e)
                     state = ObservationState.ABORTED
                 # a PyobsError is an expected/domain failure (e.g. acquisition out of tolerance) --
                 # quiet INFO line, no traceback. Anything else is unexpected and needs a full
@@ -419,6 +507,23 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
 
             # sleep?
             await asyncio.sleep(self._after_task_sleep)
+
+    async def _run_task(self, task: Task, target: Target | None) -> None:
+        """Run a task, but abort it if a module in pause_on_local goes to local mode.
+
+        Raises:
+            ModuleLocalError: If the task was aborted.
+        """
+        if not self._pause_on_local:
+            await self._task_runner.run_task(task, target)
+            return
+
+        aborted = exc.ModuleLocalError("telescope was set to local mode.")
+        if self._abort_task.is_set():
+            raise aborted
+        await run_abortable(
+            self._task_runner.run_task(task, target), self._abort_task, None, aborted=aborted, timed_out=aborted
+        )
 
     async def _lookup_project_priority(self, task: Task) -> float | None:
         """Priority of the project of the given task, or None if it cannot be determined (no task archive, an

@@ -1,6 +1,7 @@
 import logging
 
 from pyobs.interfaces import IAcquisition, IAutoFocus, IPointingRaDec, IReady, IRoof, ITelescope
+from pyobs.robotic.scripts.imaging.cleanup import cleanup_after_failure, stop_guiding_and_telescope
 from pyobs.robotic.task import TaskData
 from pyobs.utils.logger import DuplicateFilter
 
@@ -79,6 +80,21 @@ class LcoAutoFocusScript(LcoScript):
             log.info("Moving to target %s...", cfg.target.name)
             await telescope.move_radec(cfg.target.ra, cfg.target.dec)
 
+        try:
+            await self._focus()
+
+        except BaseException:
+            # includes CancelledError, e.g. if Mastermind aborts the task
+            await cleanup_after_failure(self.comm, None, None, self.telescope)
+            raise
+
+        # finally, stop telescope
+        await stop_guiding_and_telescope(self.comm, None, self.telescope)
+
+    async def _focus(self) -> None:
+        """Performs acquisition, if requested, and the focus series."""
+        cfg = self.request.configurations[0]
+
         # acquisition?
         if cfg.acquisition_config is not None and cfg.acquisition_config.mode == "ON":
             # TODO: unfortunately this never happens, since the LCO portal forces acquisition mode to OFF, see:
@@ -100,11 +116,6 @@ class LcoAutoFocusScript(LcoScript):
             raise ValueError("No autofocus given.")
         async with self.comm.proxy(self.autofocus, IAutoFocus) as autofocus:
             await autofocus.auto_focus(self.count, self.step, self.exptime)
-
-        # finally, stop telescope
-        async with self.comm.proxy(self.telescope, ITelescope) as telescope:
-            log.info("Stopping telescope...")
-            await telescope.stop_motion()
 
 
 __all__ = ["LcoAutoFocusScript"]

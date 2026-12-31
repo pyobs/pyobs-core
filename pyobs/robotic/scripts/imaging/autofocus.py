@@ -5,8 +5,9 @@ from typing import TYPE_CHECKING, Annotated
 
 from pydantic import Field
 
-from pyobs.interfaces import IAutoFocus, IDome, IMotion, IPointingRaDec, IReady, IRoof, ITelescope
+from pyobs.interfaces import IAutoFocus, IDome, IPointingRaDec, IReady, IRoof, ITelescope
 from pyobs.robotic.scripts import Script
+from pyobs.robotic.scripts.imaging.cleanup import cleanup_after_failure, stop_guiding_and_telescope
 from pyobs.utils.time import Time
 
 if TYPE_CHECKING:
@@ -97,12 +98,13 @@ class AutoFocusScript(Script):
             async with self.comm.proxy(self.autofocus, IAutoFocus) as autofocus:
                 await autofocus.auto_focus(self.count, self.step, self.exposure_time)
 
-        finally:
-            async with self.comm.safe_proxy(self.telescope, IMotion) as telescope:
-                if telescope is not None:
-                    log.info("Stopping telescope...")
-                    await telescope.stop_motion()
-            log.info("Done.")
+        except BaseException:
+            # includes CancelledError, e.g. if Mastermind aborts the task
+            await cleanup_after_failure(self.comm, None, None, self.telescope)
+            raise
+
+        await stop_guiding_and_telescope(self.comm, None, self.telescope)
+        log.info("Done.")
 
     def estimate_duration(self, data: TaskData | None = None, time: Time | None = None) -> float:
         """Estimate duration of the autofocus run.

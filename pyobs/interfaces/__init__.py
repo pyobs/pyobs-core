@@ -37,6 +37,7 @@ from .IFlatField import FlatFieldCapabilities, IFlatField
 from .IFocuser import FocuserState, IFocuser
 from .IFocusModel import IFocusModel, OptimalFocusState
 from .IGain import GainCapabilities, GainDevice, GainState, IGain
+from .IHandover import HandoverDevice, HandoverDeviceStatus, HandoverState, HandoverStatus, IHandover
 from .IImageFormat import IImageFormat, ImageFormatCapabilities, ImageFormatState
 from .IImageType import IImageType, ImageTypeState
 from .IMode import IMode, ModeCapabilities, ModeState
@@ -132,6 +133,11 @@ __all__ = [
     "GainState",
     "GainCapabilities",
     "GainDevice",
+    "IHandover",
+    "HandoverDevice",
+    "HandoverDeviceStatus",
+    "HandoverState",
+    "HandoverStatus",
     "IImageFormat",
     "ImageFormatCapabilities",
     "ImageFormatState",

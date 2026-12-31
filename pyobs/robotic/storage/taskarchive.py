@@ -4,6 +4,7 @@ from typing import Any
 
 from pyobs.object import Object
 from pyobs.robotic.instruments import InstrumentCapabilities
+from pyobs.robotic.reservation import Reservation
 from pyobs.robotic.task import Project, Task
 from pyobs.utils.time import Time
 
@@ -51,6 +52,19 @@ class TaskArchive(Object, metaclass=ABCMeta):
         ever exists for pyobs-portal's `instruments` app.
         """
         return None
+
+    @property
+    def has_reservations(self) -> bool:
+        """Whether this archive provides reservations of the telescope."""
+        return False
+
+    def get_reservations(self) -> list[Reservation] | None:
+        """Current and future reservations of the telescope.
+
+        Returns:
+            List of reservations, or None if they are not known yet. Nothing must be scheduled or started then.
+        """
+        return []
 
 
 __all__ = ["TaskArchive"]

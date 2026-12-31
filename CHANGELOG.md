@@ -9,6 +9,10 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Fixed
+
+- The autofocus scripts no longer stop a telescope that is initializing, parking or parked, like the imaging scripts already do. A focus series that failed because of bad weather aborted the parking of the telescope. An error while stopping the telescope no longer replaces the original one, and `LcoAutoFocusScript` now stops the telescope after a failure, too.
+
 ## [2.59.1] - 2026-12-30
 
 ### Fixed

@@ -13,7 +13,9 @@ from pyobs.robotic.instruments import (
 )
 from pyobs.robotic.scheduler.targets import SiderealTarget
 from pyobs.robotic.scripts.imaging.autofocus import AutoFocusScript
+from pyobs.robotic.storage.lco.scripts.autofocus import LcoAutoFocusScript
 from pyobs.robotic.task import TaskData
+from pyobs.utils.enums import MotionStatus
 from tests.helpers import isinstance_class, make_proxy_cm
 
 
@@ -27,8 +29,8 @@ def make_task(target=None) -> TaskData:
     return TaskData(task=task)
 
 
-def make_telescope(ready=True, is_motion=True) -> MagicMock:
-    from pyobs.interfaces import IMotion, IPointingRaDec, ITelescope
+def make_telescope(ready=True, is_motion=True, status=MotionStatus.TRACKING) -> MagicMock:
+    from pyobs.interfaces import IMotion, IPointingRaDec, IReady, ITelescope, MotionState
     from pyobs.interfaces.IReady import ReadyState
 
     interfaces = [IPointingRaDec, ITelescope]
@@ -36,7 +38,8 @@ def make_telescope(ready=True, is_motion=True) -> MagicMock:
         interfaces.append(IMotion)
 
     tel = MagicMock(spec=interfaces)
-    tel.get_state = MagicMock(return_value=ReadyState(ready=ready))
+    states = {IReady: ReadyState(ready=ready), IMotion: MotionState(status=status)}
+    tel.get_state = MagicMock(side_effect=lambda interface: states[interface])
     tel.move_radec = AsyncMock()
     tel.stop_motion = AsyncMock()
     tel.__class__ = isinstance_class("Telescope", interfaces)
@@ -49,6 +52,13 @@ def make_autofocus() -> MagicMock:
     af = MagicMock(spec=[IAutoFocus])
     af.auto_focus = AsyncMock()
     return af
+
+
+def set_proxies(script: AutoFocusScript, telescope: MagicMock, autofocus: MagicMock) -> None:
+    script._comm.proxy = MagicMock(
+        side_effect=lambda name, _: make_proxy_cm(autofocus if name == "autofocus" else telescope)
+    )
+    script._comm.safe_proxy = script._comm.proxy
 
 
 # ── can_run ───────────────────────────────────────────────────────────────────
@@ -117,10 +127,7 @@ async def test_run_moves_telescope_and_focuses() -> None:
     telescope = make_telescope()
     autofocus = make_autofocus()
 
-    # proxy is called twice: (telescope, IPointingRaDec) then (autofocus, IAutoFocus)
-    script._comm.proxy = MagicMock(side_effect=[make_proxy_cm(telescope), make_proxy_cm(autofocus)])
-    # safe_proxy is called once in finally: (telescope, IMotion)
-    script._comm.safe_proxy = MagicMock(return_value=make_proxy_cm(telescope))
+    set_proxies(script, telescope, autofocus)
 
     target = SiderealTarget(name="Vega", ra=279.23, dec=38.78)
     data = make_task(target=target)
@@ -129,27 +136,82 @@ async def test_run_moves_telescope_and_focuses() -> None:
 
     telescope.move_radec.assert_called_once()
     autofocus.auto_focus.assert_called_once_with(3, 0.1, 2.0)
+    telescope.stop_motion.assert_called_once()
 
 
 @pytest.mark.asyncio
-async def test_run_stops_telescope_in_finally() -> None:
+async def test_run_stops_telescope_after_failure() -> None:
     """Telescope is stopped even if auto_focus raises."""
     script = make_script()
     telescope = make_telescope()
     autofocus = make_autofocus()
     autofocus.auto_focus = AsyncMock(side_effect=RuntimeError("focus failed"))
 
-    script._comm.proxy = MagicMock(side_effect=[make_proxy_cm(telescope), make_proxy_cm(autofocus)])
-    script._comm.safe_proxy = MagicMock(return_value=make_proxy_cm(telescope))
+    set_proxies(script, telescope, autofocus)
 
     target = SiderealTarget(name="Vega", ra=279.23, dec=38.78)
     data = make_task(target=target)
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="focus failed"):
         await script.run(data)
 
-    # ITelescope always implements IMotion, so stop_motion is always called
     telescope.stop_motion.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [MotionStatus.INITIALIZING, MotionStatus.PARKING, MotionStatus.PARKED])
+async def test_run_does_not_interrupt_park_or_init(status: MotionStatus) -> None:
+    """Bad weather parks the telescope and lets the running focus series fail, which must not abort the parking."""
+    script = make_script()
+    telescope = make_telescope(status=status)
+    autofocus = make_autofocus()
+    autofocus.auto_focus = AsyncMock(side_effect=RuntimeError("focus failed"))
+    set_proxies(script, telescope, autofocus)
+
+    with pytest.raises(RuntimeError, match="focus failed"):
+        await script.run(make_task(target=SiderealTarget(name="Vega", ra=279.23, dec=38.78)))
+
+    telescope.stop_motion.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_run_failing_stop_does_not_replace_original_error() -> None:
+    script = make_script()
+    telescope = make_telescope()
+    telescope.stop_motion.side_effect = RuntimeError("telescope gone")
+    autofocus = make_autofocus()
+    autofocus.auto_focus = AsyncMock(side_effect=ValueError("focus failed"))
+    set_proxies(script, telescope, autofocus)
+
+    with pytest.raises(ValueError, match="focus failed"):
+        await script.run(make_task(target=SiderealTarget(name="Vega", ra=279.23, dec=38.78)))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status, stops", [(MotionStatus.TRACKING, 1), (MotionStatus.PARKING, 0)])
+@pytest.mark.parametrize("fails", [False, True])
+async def test_lco_script_stops_unless_parking(
+    status: MotionStatus, stops: int, fails: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    telescope = make_telescope(status=status)
+    autofocus = make_autofocus()
+    if fails:
+        autofocus.auto_focus = AsyncMock(side_effect=RuntimeError("focus failed"))
+    script = LcoAutoFocusScript.model_construct(telescope="telescope", autofocus="autofocus")
+    request = MagicMock()
+    request.configurations[0].acquisition_config = None
+    object.__setattr__(script, "request", request)
+    comm = MagicMock()
+    comm.proxy = MagicMock(side_effect=lambda name, _: make_proxy_cm(autofocus if name == "autofocus" else telescope))
+    monkeypatch.setattr(LcoAutoFocusScript, "comm", comm, raising=False)
+
+    if fails:
+        with pytest.raises(RuntimeError, match="focus failed"):
+            await script.run(None)
+    else:
+        await script.run(None)
+
+    assert telescope.stop_motion.await_count == stops
 
 
 # ── estimate_duration ────────────────────────────────────────────────────────

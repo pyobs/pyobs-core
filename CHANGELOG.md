@@ -9,6 +9,8 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+## [2.60.0] - 2026-12-31
+
 ### Added
 
 - `Mastermind` has an option `pause_on_local` with the name(s) of modules, e.g. the telescope. If one of them goes to `ModuleState.LOCAL`, the running task is aborted and no new one is started until `start()` is called, also after a restart. `start()` fails while the module is still local.
@@ -17,6 +19,8 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 ### Changed
 
 - A module in `ModuleState.LOCAL` rejects all calls except those of `IModule` and those for FITS headers. Before, the state had no effect, but no module of pyobs-core uses it.
+
+## [2.59.2] - 2026-12-31
 
 ### Fixed
 

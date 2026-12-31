@@ -9,6 +9,12 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Added
+
+- Reservations of the telescope from pyobs-portal, off by default: `reservations: true` in `PortalTaskArchive`, for the scheduler as well as the mastermind. The scheduler plans no task that overlaps a reserved time or the time before it for warming up the cameras. The mastermind starts no task that would run into it. If the portal can't be reached, the last known reservations stay valid. Needs a portal with reservations: without them, nothing is scheduled or started.
+- `Mastermind` pauses when cameras will be unplugged for a reservation, until `start()` is called after it, also after a restart. If the cameras stay connected, it continues by itself.
+- `TaskScheduler.schedule()` has an optional parameter `blocked` with times to keep free. It is only given if there are any.
+
 ## [2.60.0] - 2026-12-31
 
 ### Added

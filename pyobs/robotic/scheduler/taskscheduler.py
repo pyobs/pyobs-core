@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import abc
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from typing import TYPE_CHECKING
 
 from pyobs.object import Object
@@ -26,7 +26,18 @@ class TaskScheduler(Object, metaclass=abc.ABCMeta):
         start: Time,
         end: Time,
         instrument_capabilities: InstrumentCapabilities | None = None,
+        blocked: Sequence[tuple[Time, Time]] = (),
     ) -> AsyncGenerator[Observation, None]:
+        """Calculates a schedule.
+
+        Args:
+            tasks: Tasks to schedule.
+            projects: Projects of the tasks.
+            start: Start of the schedule.
+            end: End of the schedule.
+            instrument_capabilities: Data for estimating durations.
+            blocked: Times (start, end) in which no task may run, e.g. because of reservations.
+        """
         # if we don't yield once here, mypy doesn't like this, see:
         # https://github.com/python/mypy/issues/5385
         # https://github.com/python/mypy/issues/5070

@@ -21,6 +21,7 @@ from pyobs.robotic import (
     Observation,
     ObservationArchive,
     ObservationState,
+    Reservation,
     Task,
     TaskArchive,
     TaskRunner,
@@ -40,9 +41,18 @@ _ABORT_TIMEOUT = 5.0
 # most stale observations aborted at startup, a guard against an archive that keeps returning new ones
 _MAX_STALE_SWEEP = 10
 
+# seconds a task may run into a reservation. The schedule is only checked every few seconds, so a task planned to end
+# exactly at the start of the reservation always starts a little late.
+_RESERVATION_TOLERANCE = 60.0
+
 
 class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
-    """Mastermind for a full robotic mode."""
+    """Mastermind for a full robotic mode.
+
+    If the task archive provides reservations of the telescope, no task is started that would run into one. A running
+    task is not aborted. If cameras will be unplugged for a reservation, the mastermind pauses at the start of the time
+    to keep free. It stays paused, also after a restart, until start() is called after the reservation.
+    """
 
     __module__ = "pyobs.modules.robotic"
 
@@ -165,20 +175,21 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
             await self.comm.register_event(TaskFinishedEvent)
             await self.comm.register_event(TaskSkippedEvent)
 
-        # start, unless paused by local mode before the restart
+        # start, unless paused by local mode or a reservation before the restart
         self._running = True
-        if self._pause_on_local:
-            if await self._load_paused():
-                log.warning("Still paused since local mode, waiting for start().")
-                self._set_paused("Paused because of local mode, waiting for start().")
-            for module in self._pause_on_local:
-                await self.comm.subscribe_presence(module, partial(self._on_presence, module))
+        has_reservations = self._task_archive is not None and self._task_archive.has_reservations
+        if (self._pause_on_local or has_reservations) and await self._load_paused():
+            log.warning("Still paused since before the restart, waiting for start().")
+            self._set_paused("Paused because of local mode or a reservation, waiting for start().")
+        for module in self._pause_on_local:
+            await self.comm.subscribe_presence(module, partial(self._on_presence, module))
         await self.comm.set_state(IRunning, RunningState(running=self._running))
         await self._publish_robotic_state()
 
     async def _load_paused(self) -> bool:
-        """Whether the mastermind was paused by local mode before the restart. If the file cannot be read for another
-        reason than that it does not exist, it counts as paused: somebody might be at the telescope."""
+        """Whether the mastermind was paused by local mode or a reservation before the restart. If the file
+        cannot be read for another reason than that it does not exist, it counts as paused: somebody might be at the
+        telescope."""
         try:
             cache = await self.vfs.read_yaml(self._paused_cache)
             return bool(cache.get("paused", False)) if cache is not None else False
@@ -213,6 +224,35 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
         log.warning("Module %s is in local mode, pausing until start() is called.", module)
         self._set_paused(f"Paused because {module} was set to local mode, waiting for start().")
         self._pause_task = asyncio.create_task(self._announce_pause())
+
+    def _current_unplugged_reservation(self) -> Reservation | None:
+        """Reservation for which cameras are unplugged and that blocks the telescope right now."""
+        reservations = self._task_archive.get_reservations() if self._task_archive is not None else None
+        now = Time.now()
+        return next((r for r in reservations or [] if r.cameras_unplugged and r.is_blocked(now)), None)
+
+    async def _pause_for_reservation(self) -> None:
+        """Pause if cameras will be unplugged, since somebody has to confirm that they are connected again."""
+        if self._paused or self._current_unplugged_reservation() is None:
+            return
+        log.warning("Cameras will be unplugged for a reservation, pausing until start() is called after it.")
+        self._set_paused("Paused because cameras are unplugged for a reservation, waiting for start().")
+        await self._announce_pause()
+
+    def _reservation_conflict(self, task: Task, now: Time) -> str | None:
+        """Reason why the task must not start now because of a reservation, None if there is none."""
+        if self._task_archive is None:
+            return None
+        reservations = self._task_archive.get_reservations()
+        if reservations is None:
+            return "Reservations of the telescope are not known yet."
+        if not reservations:
+            return None
+        end = now + max(self._estimate_duration(task, now) - _RESERVATION_TOLERANCE, 0.0) * u.second
+        for r in reservations:
+            if r.is_blocked(now) or r.overlaps(now, end):
+                return f"Telescope is reserved from {r.blocked_start.isot[:16]} to {r.blocked_end.isot[:16]} UTC."
+        return None
 
     async def _announce_pause(self) -> None:
         """Store and publish the pause."""
@@ -269,15 +309,23 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
             log.exception("Could not abort stale observations.")
 
     async def start(self, **kwargs: Any) -> None:
-        """Starts a service. Also ends a pause because of local mode, see pause_on_local.
+        """Starts a service. Also ends a pause because of local mode, see pause_on_local, or a reservation.
 
         Raises:
             ModuleLocalError: If one of the modules in pause_on_local is still in local mode.
+            GeneralError: If cameras are unplugged for a reservation that has not ended yet.
         """
         for module in self._pause_on_local:
             client_state = self.comm.get_client_state(module)
             if client_state is not None and client_state[0] == ModuleState.LOCAL:
                 raise exc.ModuleLocalError(f"Cannot start, module {module} is in local mode.")
+
+        reservation = self._current_unplugged_reservation()
+        if reservation is not None:
+            raise exc.GeneralError(
+                f"Cannot start, cameras are unplugged for a reservation until {reservation.blocked_end.isot[:16]} UTC. "
+                "If it is over, change its end first."
+            )
 
         log.info("Starting robotic system...")
         if self._paused:
@@ -364,8 +412,14 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
         # below so they fire once per distinct stale window, not once per 10s poll
         late_skipped: Observation | None = None
 
+        # same for the last one skipped because of a reservation
+        reserved_skipped: Observation | None = None
+
         # run until closed
         while True:
+            # cameras unplugged for a reservation?
+            await self._pause_for_reservation()
+
             # not running?
             if not self._running:
                 # sleep a little and continue
@@ -392,6 +446,19 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
                 reason = self._task_runner.cant_run_reason(observation.task)
                 if await self._track_next_observation(observation, reason) and reason is not None:
                     log.info("Task %s cannot run: %s", observation.task.name, reason)
+                await asyncio.sleep(10)
+                continue
+
+            # would it run into a reservation? The scheduler plans around them, but one can be too new for that
+            reason = self._reservation_conflict(observation.task, now)
+            if reason is not None:
+                await self._track_next_observation(observation, reason)
+                if not self._same_observation(reserved_skipped, observation):
+                    log.warning("Not starting task %s: %s", observation.task.name, reason)
+                    await self.comm.send_event(
+                        TaskSkippedEvent(name=observation.task.name, id=observation.task.id, reason=reason)
+                    )
+                    reserved_skipped = observation
                 await asyncio.sleep(10)
                 continue
 

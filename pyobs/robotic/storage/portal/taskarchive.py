@@ -6,6 +6,7 @@ from urllib.parse import urljoin
 import aiohttp
 
 from pyobs.robotic.instruments import InstrumentCapabilities
+from pyobs.robotic.reservation import Reservation
 from pyobs.robotic.storage.portal._validation import validate_portal_payload
 from pyobs.robotic.storage.taskarchive import TaskArchive
 from pyobs.robotic.task import Project, Task
@@ -23,12 +24,15 @@ log = logging.getLogger(__name__)
 class PortalTaskArchive(TaskArchive):
     """Task archive based on pyobs-portal."""
 
-    def __init__(self, url: str, token: str, auto_update: bool = True, **kwargs: Any):
+    def __init__(self, url: str, token: str, auto_update: bool = True, reservations: bool = False, **kwargs: Any):
         """Creates a new task archive.
 
         Args:
             url: URL of pyobs-portal.
             token: Auth token.
+            reservations: Whether to keep the times free that are reserved in the portal. Needs a portal with
+                reservations. If they cannot be loaded, the last known ones stay valid, and nothing is scheduled or
+                started before they have been loaded once.
         """
         TaskArchive.__init__(self, **kwargs)
         self._url = url
@@ -40,6 +44,9 @@ class PortalTaskArchive(TaskArchive):
         self._tasks: list[Task] = list()
         self._instrument_capabilities: InstrumentCapabilities | None = None
         self._instrument_capabilities_marker: Time | None = None
+        self._use_reservations = reservations
+        self._reservations: list[Reservation] | None = None
+        self._announce_reservations = False
         # Failures log immediately at ERROR (someone should know right away), except for transient
         # ones, which stay quiet long enough for a portal deploy; see poll_error_quiet_for().
         # Repeats during the same outage are throttled to at most one ERROR per minute.
@@ -89,12 +96,43 @@ class PortalTaskArchive(TaskArchive):
         livelocking the scheduler. The content comparison in :meth:`_update` still decides whether
         to fire ``on_tasks_changed``.
         """
+        # first and with its own error handling, so that a problem with the tasks doesn't hide a new reservation
+        if self._use_reservations:
+            await self._poll_reservations()
+
         last_update = await self.last_update_time()
         if self._last_marker is None or last_update > self._last_marker:
             await self._update()
             self._last_marker = last_update
 
         await self._poll_instrument_capabilities()
+
+    async def _poll_reservations(self) -> None:
+        """Download the reservations and announce changes. Keeps the last known ones on errors, never raises.
+
+        There is no update marker, since the list is short.
+        """
+        try:
+            data = await http_request_paginated(self._session, urljoin(self._url, "/api/reservations/"), strict=True)
+            reservations = [validate_portal_payload(self, Reservation, r) for r in data]
+            if self._reservations is None or [r.model_dump() for r in reservations] != [
+                r.model_dump() for r in self._reservations
+            ]:
+                log.info("Downloaded %d reservation(s).", len(reservations))
+                self._reservations = reservations
+                self._announce_reservations = True
+
+            # wait for the tasks, otherwise the first schedule would be calculated without any
+            if self._announce_reservations and self._last_update is not None:
+                if self._on_tasks_changed is not None:
+                    await self._on_tasks_changed()
+                self._announce_reservations = False
+            self._poll_error_throttle.clear("reservations")
+        except Exception as e:
+            if self._poll_error_throttle.should_escalate("reservations", poll_error_quiet_for(e)):
+                log.error("Failed to update reservations from portal: %s", e)
+            else:
+                log.debug("Failed to update reservations from portal: %s", e)
 
     async def _poll_instrument_capabilities(self) -> None:
         """Re-download instrument capability data when the portal's ``last_instrument_update``
@@ -227,6 +265,15 @@ class PortalTaskArchive(TaskArchive):
         "fall back to today's constants" per :class:`TaskArchive`'s own default.
         """
         return self._instrument_capabilities
+
+    @property
+    def has_reservations(self) -> bool:
+        """Whether this archive provides reservations of the telescope."""
+        return self._use_reservations
+
+    def get_reservations(self) -> list[Reservation] | None:
+        """Current and future reservations of the telescope, None if they have not been loaded yet."""
+        return self._reservations if self._use_reservations else []
 
 
 __all__ = ["PortalTaskArchive"]

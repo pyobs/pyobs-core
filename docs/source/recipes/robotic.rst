@@ -307,6 +307,11 @@ If the telescope can be switched to local control on site and its module reports
 The mastermind then aborts the running task and starts no new one. It stays paused, also after a restart and after the
 telescope is back in remote control, until somebody calls its ``start()``. That fails while the telescope is still local.
 
+With *pyobs-portal*, times can be reserved in which the telescope is used without the robot, e.g. for a public night. Set
+``reservations: true`` for the :class:`~pyobs.robotic.storage.portal.PortalTaskArchive` of both the scheduler and the
+mastermind. No task is planned or started then that would run into a reservation, while a running one is not aborted. If
+cameras will be unplugged for the reservation, the mastermind also waits for its ``start()`` afterwards.
+
 
 Step 5 — Run the system
 ^^^^^^^^^^^^^^^^^^^^^^^^

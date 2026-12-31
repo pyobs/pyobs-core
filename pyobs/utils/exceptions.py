@@ -186,6 +186,14 @@ class ModuleStartingError(PyobsError):
     pass
 
 
+class ModuleLocalError(PyobsError):
+    """The module is in ModuleState.LOCAL: someone on site has control of the device (e.g. a cabinet key on Local), so
+    nothing is sent to it. An expected outcome, not a fault of the device: it does not count towards broad RemoteError
+    severity handlers. Don't retry until the module reports ModuleState.READY again."""
+
+    pass
+
+
 class NotSupportedError(PyobsError):
     """This module doesn't support the requested operation at all -- a capability the module only
     optionally implements (e.g. an alt/az-only telescope asked to move_radec) isn't available,

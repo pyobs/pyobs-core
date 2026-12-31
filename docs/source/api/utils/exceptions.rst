@@ -122,6 +122,13 @@ ModuleError
    :members:
    :undoc-members:
 
+ModuleLocalError
+^^^^^^^^^^^^^^^^
+
+.. autoexception:: pyobs.utils.exceptions.ModuleLocalError
+   :members:
+   :undoc-members:
+
 ModuleStartingError
 ^^^^^^^^^^^^^^^^^^^
 

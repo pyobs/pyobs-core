@@ -39,7 +39,8 @@ mean "try again later", :class:`~pyobs.utils.exceptions.NotSupportedError` and
 :class:`~pyobs.utils.exceptions.InitAbortedError` means "expected interruption, not a failure": an
 initialization was cut short on purpose, e.g. by a weather-protection park.
 :class:`~pyobs.utils.exceptions.InitRefusedError` is the same for an initialization that was not started because
-a precondition is not met, e.g. bad weather.
+a precondition is not met, e.g. bad weather. :class:`~pyobs.utils.exceptions.ModuleLocalError` means that somebody
+on site controls the device: do not retry before the module is ready again.
 
 Catch the most specific class that you really handle differently, and nothing broader:
 

@@ -298,6 +298,10 @@ class Module(Object, IModule, IConfig):
     # self._methods and can't be called via execute() at all, in any state.
     _STARTING_WHITELIST: tuple[str, ...] = ("get_permitted_methods", "reset_error")
 
+    # methods still callable while the module is ModuleState.LOCAL, in addition to those of IModule: they only read, and
+    # other devices still need them for the headers of their frames.
+    _LOCAL_WHITELIST: tuple[str, ...] = ("get_fits_header_before", "get_fits_header_after")
+
     def _disable_exception_logging(self, *exceptions: type[exc.PyobsError]) -> None:
         """Declare that the given PyobsError types (and their subclasses) fire often enough that even the
         default quiet INFO line is too much, and should not be logged locally at all -- the caller already
@@ -326,7 +330,7 @@ class Module(Object, IModule, IConfig):
         Args:
             exc_type: Exception type (or a shared ancestor) to watch for. RemoteError also
                 counts remote domain faults, except expected PointingLimitError,
-                InitAbortedError and InitRefusedError rejections.
+                InitAbortedError, InitRefusedError and ModuleLocalError rejections.
             limit: Number of occurrences that triggers the callback.
             timespan: If given, only count occurrences within the last timespan seconds.
             module: If given, only count occurrences tagged as coming from this remote module
@@ -358,12 +362,12 @@ class Module(Object, IModule, IConfig):
     def _counts_as_remote_error(exception: Exception) -> bool:
         """Classify remote domain failures for broad handlers, excluding expected rejections.
 
-        Expected rejections are PointingLimitError, InitAbortedError and InitRefusedError.
+        Expected rejections are PointingLimitError, InitAbortedError, InitRefusedError and ModuleLocalError.
 
         Actual RemoteError inheritance and explicit domain handlers are handled separately.
         """
         return getattr(exception, "remote_module", None) is not None and not isinstance(
-            exception, exc.PointingLimitError | exc.InitAbortedError | exc.InitRefusedError
+            exception, exc.PointingLimitError | exc.InitAbortedError | exc.InitRefusedError | exc.ModuleLocalError
         )
 
     def _store_exception(self, exception: exc.PyobsError, module: str | None) -> None:
@@ -822,6 +826,11 @@ class Module(Object, IModule, IConfig):
             if not hasattr(IModule, method):
                 raise exc.ModuleError("Module is in error state, please reset it.")
 
+        # is somebody on site in control of the device?
+        if self._state == ModuleState.LOCAL:
+            if not hasattr(IModule, method) and method not in self._LOCAL_WHITELIST:
+                raise exc.ModuleLocalError("Module is in local mode, it does not accept commands.")
+
         # get method and signature (may raise KeyError)
         func, signature, type_hints = self._methods[method]
 
@@ -1068,7 +1077,9 @@ class Module(Object, IModule, IConfig):
 
     async def reset_error(self, **kwargs: Any) -> bool:
         """Reset error of module, if any. Should be overwritten by derived class to handle error resolution."""
-        self._state = ModuleState.READY
+        # local mode is not an error, only the module itself can end it
+        if self._state != ModuleState.LOCAL:
+            self._state = ModuleState.READY
         self.set_error_string()
         return True
 

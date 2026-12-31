@@ -17,6 +17,13 @@ HttpFileCache
    :members:
    :show-inheritance:
 
+Handover
+^^^^^^^^
+
+.. autoclass:: pyobs.modules.utils.Handover
+   :members:
+   :show-inheritance:
+
 Kiosk
 ^^^^^
 

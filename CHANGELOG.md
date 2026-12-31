@@ -9,6 +9,10 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Added
+
+- `Handover` module and `IHandover` interface: take modules out of service, so that their devices can be unplugged or used with other software, and bring them back. Cooled devices are warmed up before their module is stopped. The state only says "safe" while all modules are known to be stopped. Starts by hand or, optionally, with a reservation from the portal, and can keep a robot stopped meanwhile. Needs pyobs-web-admin on the hosts of the modules.
+
 ## [2.61.0] - 2026-12-31
 
 ### Added

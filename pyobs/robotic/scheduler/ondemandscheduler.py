@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import pickle
-from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Sequence
 from contextlib import aclosing
 from typing import TYPE_CHECKING, Any
 
@@ -66,6 +66,9 @@ class OnDemandScheduler(TaskScheduler):
         self._twilight = twilight
         self._abort: asyncio.Event = asyncio.Event()
 
+        # times in which no task may run, set by calculate()
+        self._blocked: list[tuple[Time, Time]] = []
+
         # global constraints
         constraints = constraints or []
         self._global_constraints: list[Constraint] = [Constraint.create(self, c) for c in constraints]
@@ -77,6 +80,7 @@ class OnDemandScheduler(TaskScheduler):
         start: Time,
         end: Time,
         instrument_capabilities: InstrumentCapabilities | None = None,
+        blocked: Sequence[tuple[Time, Time]] = (),
     ) -> AsyncGenerator[Observation, None]:
         from pyobs.robotic import Observation
 
@@ -109,6 +113,7 @@ class OnDemandScheduler(TaskScheduler):
             end,
             data,
             instrument_capabilities,
+            list(blocked),
             abort=self._abort,
         )
         async with aclosing(process) as scheduled_tasks:
@@ -134,8 +139,10 @@ class OnDemandScheduler(TaskScheduler):
         end: Time,
         data: DataProvider,
         instrument_capabilities: InstrumentCapabilities | None = None,
+        blocked: Sequence[tuple[Time, Time]] = (),
     ) -> AsyncIterator[Observation]:
         """Calculates the schedule. Blocks the event loop, so schedule() runs it in another process."""
+        self._blocked = list(blocked)
         projects_dict = {project.code: project for project in projects}
 
         # schedule from start to end
@@ -165,6 +172,12 @@ class OnDemandScheduler(TaskScheduler):
     ) -> AsyncIterator[Observation]:
         time = start
         while time < end:
+            # continue right after a blocked time
+            blocked_until = [b_end for b_start, b_end in self._blocked if b_start <= time < b_end]
+            if blocked_until:
+                time = max(blocked_until)
+                continue
+
             latest_end = start
 
             # reset resolved targets for each new time slot
@@ -268,6 +281,10 @@ class OnDemandScheduler(TaskScheduler):
             target=task.target,
         )
 
+    def _is_blocked(self, start: Time, end: Time) -> bool:
+        """Whether a task with the given times would run in a blocked time."""
+        return any(start < b_end and end > b_start for b_start, b_end in self._blocked)
+
     async def evaluate_constraints(self, task: Task, start: Time, end: Time, data: DataProvider) -> bool:
         """Loops all constraints. If any evaluates to False, return False. Otherwise, return True.
 
@@ -335,7 +352,9 @@ class OnDemandScheduler(TaskScheduler):
             task_end = start + TimeDelta(
                 task.estimate_duration(time=start, instrument_capabilities=instrument_capabilities) * u.second
             )
-            if await self.evaluate_constraints(task, start, task_end, data):
+            if self._is_blocked(start, task_end):
+                merit = 0.0
+            elif await self.evaluate_constraints(task, start, task_end, data):
                 # now we can evaluate the merits
                 if task_end > end:
                     # if task is too long for the given slot, we evaluate its merits to zero
@@ -456,6 +475,7 @@ async def _calculate_in_process(
     end: Time,
     data: DataProvider,
     instrument_capabilities: InstrumentCapabilities | None,
+    blocked: list[tuple[Time, Time]],
 ) -> None:
     """Calculates the schedule, run in a separate process."""
     tasks: list[Task] = []
@@ -472,7 +492,7 @@ async def _calculate_in_process(
 
     scheduler = scheduler_class(**config)
     async for obs in scheduler.calculate(
-        tasks, projects, start, end, data, instrument_capabilities=instrument_capabilities
+        tasks, projects, start, end, data, instrument_capabilities=instrument_capabilities, blocked=blocked
     ):
         emit((indices[id(obs.task)], obs.start, obs.end, obs.priority, obs.target))
 

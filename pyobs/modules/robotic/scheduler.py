@@ -28,6 +28,7 @@ from pyobs.robotic import (
     ObservationList,
     ObservationState,
     Project,
+    Reservation,
     Task,
     TaskArchive,
 )
@@ -165,6 +166,7 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
         # tasks
         self._tasks: list[Task] = []
         self._projects: list[Project] = []
+        self._reservations: list[Reservation] | None = []
 
         # update threads
         self.add_background_task(self._schedule_worker)
@@ -211,6 +213,10 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
         projects = await self._task_archive.get_projects()
         projects_changed = {p.code: p.model_dump() for p in projects} != {p.code: p.model_dump() for p in old_projects}
 
+        # reservations
+        reservations = self._task_archive.get_reservations()
+        reservations_changed = self._blocked_times(reservations) != self._blocked_times(self._reservations)
+
         # compare new and old lists, both by ID (removed/added) and by content (changed, same ID)
         removed, added = self._compare_task_lists(self._tasks, tasks)
         changed = self._changed_task_ids(self._tasks, tasks)
@@ -225,6 +231,7 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
             and len(added) == 0
             and len(changed) == 0
             and not projects_changed
+            and not reservations_changed
         ):
             # no need to re-schedule
             log.info("No change in list of blocks detected.")
@@ -244,6 +251,7 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
             and len(added) == 0
             and len(changed) == 0
             and not projects_changed
+            and not reservations_changed
             and removed[0] == self._last_task_id
         ):
             # no need to re-schedule
@@ -253,6 +261,7 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
         # store blocks
         self._tasks = tasks
         self._projects = projects
+        self._reservations = reservations
 
         # schedule update
         if need_update:
@@ -261,6 +270,14 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
 
         # remember now
         self._initial_update_done = True
+
+    @staticmethod
+    def _blocked_times(reservations: list[Reservation] | None) -> list[tuple[Time, Time]] | None:
+        """Times that have to be kept free from now on, None if the reservations are not known yet."""
+        if reservations is None:
+            return None
+        now = Time.now()
+        return [(Time(r.blocked_start), Time(r.blocked_end)) for r in reservations if r.blocked_end > now]
 
     @staticmethod
     def _compare_task_lists(tasks1: list[Task], tasks2: list[Task]) -> tuple[list[Any], list[Any]]:
@@ -314,6 +331,13 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
                 # reset need for update
                 self._need_update = False
 
+                # times to keep free. The current schedule stays until they are known, which triggers a new update.
+                blocked = self._blocked_times(self._task_archive.get_reservations())
+                if blocked is None:
+                    log.warning("Reservations are not known yet, not calculating a schedule.")
+                    await asyncio.sleep(1)
+                    continue
+
                 try:
                     # start time
                     start_time = time.time()
@@ -350,8 +374,15 @@ class Scheduler(Module, IRunnable, IRoboticScheduler):
                     # schedule() resets an earlier abort, so don't even start if an update was requested by now
                     if self._need_update:
                         continue
+                    # only given if necessary, so that schedulers without support for it work without reservations
+                    extra: dict[str, Any] = {"blocked": blocked} if blocked else {}
                     schedule = self._scheduler.schedule(
-                        self._tasks, self._projects, start, end, instrument_capabilities=instrument_capabilities
+                        self._tasks,
+                        self._projects,
+                        start,
+                        end,
+                        instrument_capabilities=instrument_capabilities,
+                        **extra,
                     )
                     async with aclosing(schedule):
                         async for scheduled_task in schedule:

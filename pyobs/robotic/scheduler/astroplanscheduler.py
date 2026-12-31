@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import aclosing
 from typing import TYPE_CHECKING, Any
 
 import astroplan
 import astropy.units as u
+import numpy as np
 from astroplan import FixedTarget, ObservingBlock
 from astropy.time import Time as AstropyTime
 
@@ -26,6 +27,23 @@ log = logging.getLogger(__name__)
 
 # (task id, start, end) of a scheduled block, as sent back from the scheduler process
 ScheduledBlock = tuple[Any, AstropyTime, AstropyTime]
+
+
+# time resolution of astroplan's scheduler
+_TIME_RESOLUTION = 20 * u.second
+
+
+class _NotBlockedConstraint(astroplan.Constraint):  # type: ignore[misc]
+    """Astroplan constraint that is not fulfilled in any time slot touching one of the blocked times."""
+
+    def __init__(self, blocked: Sequence[tuple[Time, Time]]):
+        self.blocked = list(blocked)
+
+    def compute_constraint(self, times: AstropyTime, observer: Any, targets: Any) -> Any:
+        mask = np.ones(times.shape, dtype=bool)
+        for start, end in self.blocked:
+            mask &= (times >= end) | (times + _TIME_RESOLUTION <= start)
+        return mask
 
 
 class AstroplanScheduler(TaskScheduler):
@@ -56,6 +74,7 @@ class AstroplanScheduler(TaskScheduler):
         start: Time,
         end: Time,
         instrument_capabilities: InstrumentCapabilities | None = None,
+        blocked: Sequence[tuple[Time, Time]] = (),
     ) -> AsyncGenerator[Observation, None]:
         # instrument_capabilities: accepted for TaskScheduler interface consistency, unused --
         # this scheduler reads the stored Task.duration field rather than calling
@@ -71,6 +90,9 @@ class AstroplanScheduler(TaskScheduler):
             self._abort.clear()
             # prepare scheduler
             blocks, start, end, constraints = await self._prepare_schedule(tasks, start, end)
+
+            if blocked:
+                constraints.append(_NotBlockedConstraint(blocked))
 
             # schedule
             if not blocks:
@@ -172,7 +194,9 @@ class AstroplanScheduler(TaskScheduler):
         transitioner = astroplan.Transitioner()
 
         # create scheduler
-        scheduler = astroplan.PriorityScheduler(constraints, observer, transitioner=transitioner)
+        scheduler = astroplan.PriorityScheduler(
+            constraints, observer, transitioner=transitioner, time_resolution=_TIME_RESOLUTION
+        )
 
         # run scheduler
         logging.disable(logging.WARNING)

@@ -52,12 +52,20 @@ async def stop_guiding_and_telescope(comm: Comm, autoguider: str | None, telesco
 
 
 async def cleanup_after_failure(
-    comm: Comm, track: asyncio.Future[Any], autoguider: str | None, telescope: str | None
+    comm: Comm, track: asyncio.Future[Any] | None, autoguider: str | None, telescope: str | None
 ) -> None:
     """Cleanup for a script that failed or was cancelled. Errors are only logged, so that they don't replace
-    the original exception."""
+    the original exception.
+
+    Args:
+        comm: Comm object to use.
+        track: Telescope move that may still be running, or None.
+        autoguider: Name of auto-guider to stop, or None.
+        telescope: Name of telescope to stop, or None.
+    """
     try:
-        await cancel_track(track)
+        if track is not None:
+            await cancel_track(track)
         await stop_guiding_and_telescope(comm, autoguider, telescope)
     except Exception:
         log.exception("Cleanup after failed or cancelled script failed.")

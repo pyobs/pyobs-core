@@ -18,6 +18,10 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 - A module in `ModuleState.LOCAL` rejects all calls except those of `IModule` and those for FITS headers. Before, the state had no effect, but no module of pyobs-core uses it.
 
+### Fixed
+
+- The autofocus scripts no longer stop a telescope that is initializing, parking or parked, like the imaging scripts already do. A focus series that failed because of bad weather aborted the parking of the telescope. An error while stopping the telescope no longer replaces the original one, and `LcoAutoFocusScript` now stops the telescope after a failure, too.
+
 ## [2.59.1] - 2026-12-30
 
 ### Fixed

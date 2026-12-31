@@ -26,9 +26,9 @@ async def acquire_lock(lock: asyncio.Lock, timeout: float = 1.0) -> bool:
 
 
 async def run_abortable(
-    action: Coroutine[Any, Any, None],
+    action: Coroutine[Any, Any, Any],
     abort_event: asyncio.Event,
-    timeout: float,
+    timeout: float | None,
     aborted: exc.PyobsError,
     timed_out: exc.PyobsError,
 ) -> None:
@@ -40,7 +40,7 @@ async def run_abortable(
     Args:
         action: Coroutine that sends the commands and returns once they are done.
         abort_event: Set by the next command, which is waiting for the lock.
-        timeout: Seconds after which the action is given up.
+        timeout: Seconds after which the action is given up, None for no limit.
         aborted: Raised if another command took over.
         timed_out: Raised if the action did not finish in time.
     """

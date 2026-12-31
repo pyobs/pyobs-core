@@ -299,6 +299,14 @@ attempt to run a task. ``allowed_overrun`` is how far past the scheduled end tim
 is allowed to continue before being aborted (the task is cancelled, the observation is marked as aborted and a
 ``TaskFailedEvent`` is sent). Set it to ``null`` to never abort a task.
 
+If the telescope can be switched to local control on site and its module reports that as
+:attr:`~pyobs.utils.enums.ModuleState.LOCAL`, name the module in ``pause_on_local``::
+
+    pause_on_local: telescope
+
+The mastermind then aborts the running task and starts no new one. It stays paused, also after a restart and after the
+telescope is back in remote control, until somebody calls its ``start()``. That fails while the telescope is still local.
+
 
 Step 5 — Run the system
 ^^^^^^^^^^^^^^^^^^^^^^^^

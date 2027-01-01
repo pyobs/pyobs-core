@@ -13,6 +13,10 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 - Uploads to pyobs-archive need one request instead of two: the CSRF token is no longer fetched first, the archive doesn't need it for requests with an API token.
 
+### Fixed
+
+- `PyobsArchive.upload_frames()` raises an error, if the archive could store only some of the frames. Before, it only did so if none were stored.
+
 ## [2.63.0] - 2027-01-01
 
 ### Added

@@ -273,11 +273,11 @@ class PyobsArchive(Archive):
                 if response.status != 200:
                     raise ValueError(f"Cannot write file, received status_code {response.status}.")
                 json = await response.json()
-                if "created" not in json or json["created"] == 0:
-                    if "errors" in json:
-                        raise ValueError("Could not create file in archive: " + str(json["errors"]))
-                    else:
-                        raise ValueError("Could not create file in archive.")
+                # the archive also answers with 200, if it could store only some or none of the files
+                created = json.get("created", 0)
+                if created == 0 or created < len(images) or json.get("errors"):
+                    message = f"Could not create all files in archive, only {created} of {len(images)}"
+                    raise ValueError(f"{message}: {json['errors']}" if json.get("errors") else f"{message}.")
 
 
 __all__ = ["PyobsArchiveFrameInfo", "PyobsArchive"]

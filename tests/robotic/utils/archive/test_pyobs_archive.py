@@ -412,6 +412,21 @@ async def test_upload_frames_raises_when_created_zero_without_errors(mocker) -> 
         await archive.upload_frames([image])
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("extra", [{"errors": ["bad file"]}, {}])
+async def test_upload_frames_raises_when_only_some_created(mocker, extra: dict[str, Any]) -> None:
+    archive = make_archive()
+    post_response = MockResponse(json={"created": 1, "filenames": ["img1"], **extra})
+    mocker.patch("aiohttp.ClientSession.post", return_value=post_response)
+
+    images = [Image(data=np.zeros((2, 2))) for _ in range(2)]
+    for i, image in enumerate(images, 1):
+        image.header["FNAME"] = f"img{i}.fits"
+
+    with pytest.raises(ValueError, match="1 of 2.*bad file" if extra else "1 of 2"):
+        await archive.upload_frames(images)
+
+
 # ── set_invalid ──────────────────────────────────────────────────────────────
 
 

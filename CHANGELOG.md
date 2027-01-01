@@ -9,6 +9,8 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+## [2.63.1] - 2027-01-01
+
 ### Changed
 
 - Uploads to pyobs-archive need one request instead of two: the CSRF token is no longer fetched first, the archive doesn't need it for requests with an API token.

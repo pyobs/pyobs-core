@@ -397,11 +397,8 @@ class XmppComm(Comm):
         self._xmpp.plugin["feature_mechanisms"].unencrypted_scram = not self._use_tls  # type: ignore[typeddict-item]
         # Without this, slixmpp still refuses PLAIN over a non-TLS connection even
         # with enable_plaintext set above -- it only affects the stream feature
-        # advertisement, not SASL mechanism selection. Matters in practice: this
-        # server's SCRAM implementation fails unencrypted SCRAM auth with "Invalid
-        # channel binding" (confirmed against ejabberd 26.4.0), so without this
-        # flag every non-TLS connection falls through all mechanisms and fails
-        # with "No appropriate login method" rather than falling back to PLAIN.
+        # advertisement, not SASL mechanism selection. Needed for servers that
+        # offer no SCRAM, or refuse it.
         self._xmpp.plugin["feature_mechanisms"].unencrypted_plain = not self._use_tls  # type: ignore[typeddict-item]
         if self._ignore_cert_errors:
             self._xmpp.ssl_context.check_hostname = False

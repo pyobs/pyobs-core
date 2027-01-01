@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from collections.abc import Iterable
 from typing import Any
 
 import slixmpp
@@ -65,6 +66,11 @@ class XmppClient(slixmpp.ClientXMPP):
         self.register_plugin("xep_0115")  # Entity Capabilities
         self.register_plugin("xep_0199")  # XMPP Ping
 
+        # tell the server the truth about channel binding, see _sasl_security()
+        mechanisms = self.plugin["feature_mechanisms"]
+        self._default_sasl_security = mechanisms.security_callback
+        mechanisms.security_callback = self._sasl_security
+
         # enable keep alive pings
         self.plugin["xep_0199"].enable_keepalive(interval=ping_interval, timeout=ping_timeout)
 
@@ -76,6 +82,30 @@ class XmppClient(slixmpp.ClientXMPP):
         self.add_event_handler("stream_error", self._stream_error)
         self.add_event_handler("connection_failed", self._connection_failed)
         self.add_event_handler("connected", self._connection_established)
+
+    def _sasl_security(self, values: Iterable[str]) -> dict[str, Any]:
+        """Security settings for slixmpp's SASL mechanisms.
+
+        If the server offers no SCRAM-*-PLUS, slixmpp always sends the SCRAM flag "y" ("I support
+        channel binding, but you don't seem to"). Behind a TLS-terminating proxy, or without TLS,
+        ejabberd can refuse that as a possible downgrade ("Authentication failed: not-authorized"),
+        and the login only works with a weaker mechanism. The flag is also wrong if we have no
+        binding data at all, e.g. with TLS 1.3, for which Python doesn't support channel binding.
+        In that case, binding_proposed=True makes slixmpp send "n" ("not supported") instead. With
+        binding data, "y" is kept, since it protects against downgrades.
+
+        Args:
+            values: Names of the requested settings.
+
+        Returns:
+            The settings.
+        """
+        result: dict[str, Any] = self._default_sasl_security(values)
+        if "binding_proposed" in result:
+            credentials = self.plugin["feature_mechanisms"].sasl_callback({"channel_binding"}, set())
+            if not credentials.get("channel_binding"):
+                result["binding_proposed"] = True
+        return result
 
     def send_presence(self, *args: Any, **kwargs: Any) -> Any:
         """Override slixmpp's send_presence to hold back every presence broadcast -- the initial

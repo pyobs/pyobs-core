@@ -9,6 +9,12 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+## [2.64.1] - 2027-01-01
+
+### Fixed
+
+- XMPP login no longer logs "Authentication failed: not-authorized" and falls back to a weaker mechanism when TLS ends at a proxy in front of ejabberd, or without TLS.
+
 ## [2.64.0] - 2027-01-01
 
 ### Added

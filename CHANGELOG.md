@@ -9,6 +9,8 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+## [2.64.2] - 2027-01-01
+
 ### Fixed
 
 - A module no longer hangs forever while connecting to the XMPP server, if the connection is lost during login, e.g. because ejabberd restarts while the module starts, or if the server doesn't answer the roster request. It tries again or continues without the roster, respectively.

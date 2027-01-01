@@ -20,13 +20,11 @@ class MockResponse:
         text: str = "",
         data: bytes = b"",
         status: int = 200,
-        cookies: dict[str, Any] | None = None,
     ) -> None:
         self._json = json
         self._text = text
         self._data = data
         self.status = status
-        self.cookies = cookies or {}
 
     async def json(self) -> Any:
         return self._json
@@ -359,11 +357,9 @@ async def test_download_headers_handles_missing_results_key(mocker) -> None:
 @pytest.mark.asyncio
 async def test_upload_frames_success(mocker) -> None:
     archive = make_archive()
-    # pyobs-archive uses a project-specific CSRF cookie name
-    get_response = MockResponse(cookies={"archive_csrftoken": mocker.MagicMock(value="csrf-token")})
     post_response = MockResponse(json={"created": 1})
-    mocker.patch("aiohttp.ClientSession.get", return_value=get_response)
-    mocker.patch("aiohttp.ClientSession.post", return_value=post_response)
+    get = mocker.patch("aiohttp.ClientSession.get")
+    post = mocker.patch("aiohttp.ClientSession.post", return_value=post_response)
 
     image = Image(data=np.zeros((2, 2)))
     image.header["FNAME"] = "img.fits"
@@ -371,13 +367,16 @@ async def test_upload_frames_success(mocker) -> None:
     # should not raise
     await archive.upload_frames([image])
 
+    # a single request, authenticated by the token
+    get.assert_not_called()
+    post.assert_called_once()
+    assert post.call_args.kwargs["headers"] == {"Authorization": "Token tok"}
+
 
 @pytest.mark.asyncio
 async def test_upload_frames_raises_on_non_200(mocker) -> None:
     archive = make_archive()
-    get_response = MockResponse(cookies={"csrftoken": mocker.MagicMock(value="csrf-token")})
     post_response = MockResponse(status=500)
-    mocker.patch("aiohttp.ClientSession.get", return_value=get_response)
     mocker.patch("aiohttp.ClientSession.post", return_value=post_response)
 
     image = Image(data=np.zeros((2, 2)))
@@ -390,9 +389,7 @@ async def test_upload_frames_raises_on_non_200(mocker) -> None:
 @pytest.mark.asyncio
 async def test_upload_frames_raises_when_created_zero_with_errors(mocker) -> None:
     archive = make_archive()
-    get_response = MockResponse(cookies={"csrftoken": mocker.MagicMock(value="csrf-token")})
     post_response = MockResponse(json={"created": 0, "errors": "bad file"})
-    mocker.patch("aiohttp.ClientSession.get", return_value=get_response)
     mocker.patch("aiohttp.ClientSession.post", return_value=post_response)
 
     image = Image(data=np.zeros((2, 2)))
@@ -405,9 +402,7 @@ async def test_upload_frames_raises_when_created_zero_with_errors(mocker) -> Non
 @pytest.mark.asyncio
 async def test_upload_frames_raises_when_created_zero_without_errors(mocker) -> None:
     archive = make_archive()
-    get_response = MockResponse(cookies={"csrftoken": mocker.MagicMock(value="csrf-token")})
     post_response = MockResponse(json={"created": 0})
-    mocker.patch("aiohttp.ClientSession.get", return_value=get_response)
     mocker.patch("aiohttp.ClientSession.post", return_value=post_response)
 
     image = Image(data=np.zeros((2, 2)))
@@ -415,6 +410,21 @@ async def test_upload_frames_raises_when_created_zero_without_errors(mocker) -> 
 
     with pytest.raises(ValueError):
         await archive.upload_frames([image])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("extra", [{"errors": ["bad file"]}, {}])
+async def test_upload_frames_raises_when_only_some_created(mocker, extra: dict[str, Any]) -> None:
+    archive = make_archive()
+    post_response = MockResponse(json={"created": 1, "filenames": ["img1"], **extra})
+    mocker.patch("aiohttp.ClientSession.post", return_value=post_response)
+
+    images = [Image(data=np.zeros((2, 2))) for _ in range(2)]
+    for i, image in enumerate(images, 1):
+        image.header["FNAME"] = f"img{i}.fits"
+
+    with pytest.raises(ValueError, match="1 of 2.*bad file" if extra else "1 of 2"):
+        await archive.upload_frames(images)
 
 
 # ── set_invalid ──────────────────────────────────────────────────────────────

@@ -264,16 +264,6 @@ class PyobsArchive(Archive):
         url = urllib.parse.urljoin(self.url, "frames/create/")
         async with aiohttp.ClientSession() as session:
             data = aiohttp.FormData()
-            async with session.get(self.url, headers=self._headers) as response:
-                # the cookie name depends on the server's CSRF_COOKIE_NAME setting
-                # (pyobs apps use project-specific names like archive_csrftoken, portal_csrftoken)
-                token = next(
-                    (cookie.value for name, cookie in response.cookies.items() if name.endswith("csrftoken")),
-                    None,
-                )
-                if token is None:
-                    raise ValueError("No CSRF token cookie found in response from archive.")
-                data.add_field("csrfmiddlewaretoken", token)
             for i, img in enumerate(images, 1):
                 filename = img.header["FNAME"]
                 with io.BytesIO() as bio:
@@ -283,11 +273,11 @@ class PyobsArchive(Archive):
                 if response.status != 200:
                     raise ValueError(f"Cannot write file, received status_code {response.status}.")
                 json = await response.json()
-                if "created" not in json or json["created"] == 0:
-                    if "errors" in json:
-                        raise ValueError("Could not create file in archive: " + str(json["errors"]))
-                    else:
-                        raise ValueError("Could not create file in archive.")
+                # the archive also answers with 200, if it could store only some or none of the files
+                created = json.get("created", 0)
+                if created == 0 or created < len(images) or json.get("errors"):
+                    message = f"Could not create all files in archive, only {created} of {len(images)}"
+                    raise ValueError(f"{message}: {json['errors']}" if json.get("errors") else f"{message}.")
 
 
 __all__ = ["PyobsArchiveFrameInfo", "PyobsArchive"]

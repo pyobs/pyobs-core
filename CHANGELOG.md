@@ -9,6 +9,10 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Added
+
+- `AutoFocusSeries` has an optional parameter `max_error`: with a larger error of the best focus, e.g. from images without stars, the series fails and the focus goes back to its initial value, instead of using the bad result. Off by default.
+
 ## [2.62.1] - 2026-12-31
 
 ### Fixed

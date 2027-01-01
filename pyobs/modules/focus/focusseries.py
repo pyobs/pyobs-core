@@ -52,6 +52,7 @@ class AutoFocusSeries(Module, CameraSettingsMixin, IAutoFocus):
         broadcast: bool = False,
         final_image: bool = True,
         extend: int | None = None,
+        max_error: float | None = None,
         **kwargs: Any,
     ):
         """Initialize a new auto focus system.
@@ -67,6 +68,8 @@ class AutoFocusSeries(Module, CameraSettingsMixin, IAutoFocus):
             final_image: Whether to take final image with optimal focus, which is always broadcasted.
             extend: Maximum number of images to add at the edges of the series while the smallest value is at its
                 outermost point, i.e. the minimum isn't bracketed. None means the same as count, 0 disables it.
+            max_error: Maximum error of the best focus in mm. With a larger one, e.g. from images without stars, the
+                series fails and the focus goes back to the initial guess. None means no limit.
         """
         super().__init__(filters=filters, filter_name=filter_name, binning=binning, **kwargs)
 
@@ -81,6 +84,7 @@ class AutoFocusSeries(Module, CameraSettingsMixin, IAutoFocus):
         self._broadcast = broadcast
         self._final_image = final_image
         self._extend = extend
+        self._max_error = max_error
 
         # create focus series
         self._series: FocusSeries = get_object(series, FocusSeries)
@@ -213,6 +217,10 @@ class AutoFocusSeries(Module, CameraSettingsMixin, IAutoFocus):
             raise exc.AbortedError()
         try:
             focus = self._series.fit_focus()
+            if self._max_error is not None and focus[1] > self._max_error:
+                raise ValueError(
+                    f"Error of new focus too large: {focus[0]:.3f}+-{focus[1]:.3f}mm (max. {self._max_error:.3f}mm)."
+                )
         except Exception as e:
             # restore initial guess
             async with self.proxy(self._focuser, IFocuser) as focuser:

@@ -181,6 +181,23 @@ async def test_series_extension_disabled() -> None:
     assert len(hardware.moves) == 8
 
 
+@pytest.mark.parametrize("max_error", [None, 0.01, 0.2])
+@pytest.mark.asyncio
+async def test_error_within_limit(max_error: float | None) -> None:
+    module, hardware = _extension_module(best=10.05, max_error=max_error)
+    assert await module._auto_focus(3, 0.1, 1.0) == (10.05, 0.01)
+    assert hardware.moves[-1] == 10.05
+
+
+@pytest.mark.asyncio
+async def test_error_too_large() -> None:
+    module, hardware = _extension_module(best=10.05, max_error=0.005)
+    with pytest.raises(exc.FocusError, match="too large"):
+        await module._auto_focus(3, 0.1, 1.0)
+    assert hardware.moves[-1] == 10.0  # back to initial guess
+    module._comm.send_event.assert_not_awaited()  # type: ignore[attr-defined]
+
+
 @pytest.mark.asyncio
 async def test_timeout_scales_with_extension() -> None:
     module = _series()

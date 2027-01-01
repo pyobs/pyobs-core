@@ -228,6 +228,7 @@ class XmppComm(Comm):
 
         # variables
         self._connected = False
+        self._connecting = False  # True while _connect() is running, which then handles lost connections itself
         self._online_clients: list[str] = []
         self._interface_cache: dict[str, asyncio.Future[list[type[Interface]]]] = {}
         self._interface_features: dict[str, list[str]] = {}
@@ -319,6 +320,40 @@ class XmppComm(Comm):
         await Comm.open(self)
 
     async def _connect(self) -> None:
+        """Connect to the server, and try again for as long as the connection gets lost while logging in.
+
+        That happens, e.g., to all modules at once while ejabberd restarts, so there is no limit on the
+        number of attempts.
+
+        Raises:
+            ConnectionError: If logging in to the server failed.
+        """
+        self._connecting = True
+        try:
+            attempt = 0
+            while not await self._connect_client():
+                attempt += 1
+                log.warning("Connection to XMPP server lost during login (attempt %d), retrying...", attempt)
+                await asyncio.sleep(2 if attempt == 1 else _retry_delay(attempt))
+                if self._closing.is_set():
+                    return
+        finally:
+            self._connecting = False
+
+        # the new client has no caps verstring yet (after a reconnect) and the event/capability
+        # features were just re-added (see _add_own_features), so recompute and announce it
+        await self._safe_send(self.client.plugin["xep_0115"].update_caps)
+
+    async def _connect_client(self) -> bool:
+        """Create a new client and log in with it.
+
+        Returns:
+            True if connected, False if the connection was lost before that.
+
+        Raises:
+            ConnectionError: If logging in to the server failed.
+        """
+
         # abort any previous client instead of just dropping the reference —
         # otherwise its socket/tasks keep running in the background and it
         # can still try to reconnect itself, fighting the new client below
@@ -410,17 +445,21 @@ class XmppComm(Comm):
 
         # wait for connected
         if not await self._xmpp.wait_connect():
+            if not self._xmpp.auth_failed and not self._xmpp.kicked_by_conflict:
+                return False
             # raise, so that a failed start ends the process with an error; in a reconnect, _reconnect() retries
             self._xmpp.abort()
             raise ConnectionError(f"Could not log in to XMPP server as {self._jid}.")
 
         # wait a little and finished
         await asyncio.sleep(1)
-        self._connected = True
+        if not self._xmpp.alive:
+            return False
 
-        # the new client has no caps verstring yet (after a reconnect) and the event/capability
-        # features were just re-added above (see _add_own_features), so recompute and announce it
-        await self._safe_send(self._xmpp.plugin["xep_0115"].update_caps)
+        # from here on, _disconnected() takes care of reconnecting, so don't wait between these two
+        self._connected = True
+        self._connecting = False
+        return True
 
     def _add_own_features(self) -> None:
         """Advertise this module's own disco features on the current client.
@@ -459,10 +498,11 @@ class XmppComm(Comm):
     async def _reconnect(self) -> None:
         """Sleep a little and reconnect.
 
-        A failing network is retried by slixmpp itself inside _connect(). This covers exceptions
-        raised by our own code while setting up the new client: they are logged and retried a few
-        times, then the module quits so that whatever started it (e.g. pyobsd) can restart it
-        instead of leaving it running without a connection (#1154).
+        A failing network is retried by slixmpp itself inside _connect(), and a connection lost during
+        login by _connect(). This covers exceptions raised by our own code while setting up the new
+        client: they are logged and retried a few times, then the module quits so that whatever
+        started it (e.g. pyobsd) can restart it instead of leaving it running without a connection
+        (#1154).
         """
         for attempt in range(1, _RECONNECT_ATTEMPTS + 1):
             await asyncio.sleep(2 if attempt == 1 else _retry_delay(attempt))
@@ -506,6 +546,10 @@ class XmppComm(Comm):
             log.error("Kicked from server (%s), shutting down module.", reason)
             if self._module is not None:
                 self._module.quit()
+            return
+
+        if self._connecting:
+            # lost while still logging in, _connect() tries again -- a second reconnect from here would run in parallel
             return
 
         log.info("Disconnected from server, waiting for reconnect...")

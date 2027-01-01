@@ -38,6 +38,9 @@ class Observation(BaseModel):
     obsnum: str | None = None
     """Per-night observation number, e.g. "20260810-001". Assigned by Mastermind when the
     observation starts running; None before that (or if never observed)."""
+    failure_reason: str | None = None
+    """Short reason for the observer why the observation failed or was aborted, e.g. "Bad weather". Set by
+    Mastermind, see `pyobs.robotic.failurereason`. None in all other states."""
 
     @property
     def task_id(self) -> Any:

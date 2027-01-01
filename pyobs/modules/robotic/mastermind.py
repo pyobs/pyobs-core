@@ -5,7 +5,7 @@ from typing import Any
 
 import astropy.units as u
 
-from pyobs.events import TaskFailedEvent, TaskFinishedEvent, TaskSkippedEvent, TaskStartedEvent
+from pyobs.events import BadWeatherEvent, Event, TaskFailedEvent, TaskFinishedEvent, TaskSkippedEvent, TaskStartedEvent
 from pyobs.interfaces import (
     FitsHeaderEntry,
     IAutonomous,
@@ -26,6 +26,7 @@ from pyobs.robotic import (
     TaskArchive,
     TaskRunner,
 )
+from pyobs.robotic.failurereason import BAD_WEATHER, LOCAL_MODE, STOPPED, TOO_LONG, failure_reason
 from pyobs.robotic.scheduler.targets import Target
 from pyobs.utils import exceptions as exc
 from pyobs.utils.enums import ModuleState
@@ -92,6 +93,9 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
         self._next_observation: Observation | None = None
         self._project_priority: float | None = None
         self._observation: Observation | None = None
+
+        # whether the weather turned bad since the current task was started
+        self._bad_weather = False
 
         # add thread func
         self.add_background_task(self._run_thread, True)
@@ -174,6 +178,7 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
             await self.comm.register_event(TaskFailedEvent)
             await self.comm.register_event(TaskFinishedEvent)
             await self.comm.register_event(TaskSkippedEvent)
+            await self.comm.register_event(BadWeatherEvent, self._on_bad_weather)
 
         # start, unless paused by local mode or a reservation before the restart
         self._running = True
@@ -216,6 +221,12 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
         self._next_observation = None
         self._cant_run_reason = reason
         self._abort_task.set()
+
+    async def _on_bad_weather(self, event: Event, sender: str) -> bool:
+        """Remember that the weather turned bad, as the reason if the current task fails. It is not aborted here: the
+        modules stop on their own, which usually ends it with an error that doesn't mention the weather."""
+        self._bad_weather = True
+        return True
 
     def _on_presence(self, module: str, state: ModuleState, error_string: str) -> None:
         """Pause if one of the watched modules goes to local mode."""
@@ -277,6 +288,7 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
         log.warning("Module is closing, aborting task %s...", task.name)
         observation.end = Time.now()
         observation.state = ObservationState.ABORTED
+        observation.failure_reason = STOPPED
         try:
             async with asyncio.timeout(_ABORT_TIMEOUT):
                 await self._observation_archive.update_observation(observation)
@@ -304,6 +316,7 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
                 if observation.end > now:
                     observation.end = now
                 observation.state = ObservationState.ABORTED
+                observation.failure_reason = STOPPED
                 await self._observation_archive.update_observation(observation)
         except Exception:
             log.exception("Could not abort stale observations.")
@@ -523,6 +536,8 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
             observation.start = now
             observation.end = eta
             observation.obsnum = self._obsnum
+            observation.failure_reason = None
+            self._bad_weather = False
             await self._observation_archive.update_observation(observation)
             await self._publish_robotic_state()
 
@@ -542,9 +557,11 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
                         self._allowed_overrun,
                     )
                     state = ObservationState.ABORTED
+                    reason = TOO_LONG
                 elif isinstance(e, exc.ModuleLocalError):
                     log.warning("Task %s aborted: %s", self._task.name, e)
                     state = ObservationState.ABORTED
+                    reason = LOCAL_MODE
                 # a PyobsError is an expected/domain failure (e.g. acquisition out of tolerance) --
                 # quiet INFO line, no traceback. Anything else is unexpected and needs a full
                 # traceback to debug. e.log() also skips re-logging if some deeper layer (e.g. the
@@ -555,8 +572,14 @@ class Mastermind(Module, IAutonomous, IRobotic, IFitsHeaderBefore):
                     else:
                         log.exception("Task %s failed.", self._task.name)
                     state = ObservationState.FAILED
+                    reason = failure_reason(e)
+                # what the modules report after a shutdown because of the weather doesn't say so, e.g. an aborted
+                # exposure, but somebody taking control is a reason of its own
+                if self._bad_weather and reason != LOCAL_MODE:
+                    reason = BAD_WEATHER
                 observation.end = Time.now()
                 observation.state = state
+                observation.failure_reason = reason
                 await self._observation_archive.update_observation(observation)
                 await self.comm.send_event(TaskFailedEvent(name=self._task.name, id=self._task.id, obsnum=self._obsnum))
                 await self._clear_current_task()

@@ -9,6 +9,10 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Added
+
+- `Observation.failure_reason`: a short reason for the observer why an observation failed or was aborted, e.g. "Bad weather" or "Target could not be acquired". `Mastermind` sets it and sends it to the portal, unexpected errors only as "Internal error". The full error stays in the log.
+
 ## [2.63.1] - 2027-01-01
 
 ### Changed

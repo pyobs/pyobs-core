@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from typing import Any
 
 import slixmpp
+import slixmpp.exceptions
 import slixmpp.xmlstream
 
 from pyobs.comm.xmpp.xep_0009.rpc import XEP_0009
@@ -44,6 +45,7 @@ class XmppClient(slixmpp.ClientXMPP):
         self._connect_event = asyncio.Event()
         self._auth_event = asyncio.Event()
         self._auth_success = False
+        self._connection_lost = False
         self._jid_conflict = False
         self._conflict_reason: str | None = None
 
@@ -82,6 +84,7 @@ class XmppClient(slixmpp.ClientXMPP):
         self.add_event_handler("stream_error", self._stream_error)
         self.add_event_handler("connection_failed", self._connection_failed)
         self.add_event_handler("connected", self._connection_established)
+        self.add_event_handler("disconnected", self._on_disconnected)
 
     def _sasl_security(self, values: Iterable[str]) -> dict[str, Any]:
         """Security settings for slixmpp's SASL mechanisms.
@@ -169,6 +172,16 @@ class XmppClient(slixmpp.ClientXMPP):
         return self._auth_event.is_set() and not self._auth_success
 
     @property
+    def alive(self) -> bool:
+        """Whether this client has not lost its connection. Every client is used for a single connection
+        only, so once this is False, it stays so, and XmppComm needs to create a new client."""
+        return not self._connection_lost
+
+    def _on_disconnected(self, event: Any) -> None:
+        """The TCP connection is gone, so wait_connect() must not wait for it any longer."""
+        self._connection_lost = True
+
+    @property
     def conflict_reason(self) -> str | None:
         """Human-readable reason text sent alongside the conflict stream error, if any."""
         return self._conflict_reason
@@ -177,11 +190,15 @@ class XmppClient(slixmpp.ClientXMPP):
         """Wait for client to connect.
 
         Returns:
-            Success or not.
+            Success or not. If not, and neither auth_failed nor kicked_by_conflict is set, the connection
+            was lost before the session was set up.
         """
 
         # wait for auth and check
-        await self._auth_event.wait()
+        while not self._auth_event.is_set():
+            if not self.alive:
+                return False
+            await asyncio.sleep(0.1)
         if not self._auth_success:
             log.error("Invalid credentials for connecting to XMPP server.")
             return False
@@ -190,6 +207,8 @@ class XmppClient(slixmpp.ClientXMPP):
         while not self._connect_event.is_set():
             if self._jid_conflict:
                 log.error("Another user is already connected with the same JID.")
+                return False
+            if not self.alive:
                 return False
             await asyncio.sleep(0.1)
 
@@ -206,7 +225,15 @@ class XmppClient(slixmpp.ClientXMPP):
 
         # send presence and get roster
         self.send_presence()
-        await self.get_roster()
+        try:
+            await self.get_roster()
+        except (slixmpp.exceptions.IqError, slixmpp.exceptions.IqTimeout) as e:
+            if not self.alive:
+                # no answer, because the connection is gone, and XmppComm already uses a new client
+                return
+            # we don't use the roster ourselves, so don't let the login hang without it
+            reason = "timeout" if isinstance(e, slixmpp.exceptions.IqTimeout) else e.condition
+            log.warning("Could not get roster (%s), continuing without it.", reason)
 
         # send connected event
         self._connect_event.set()

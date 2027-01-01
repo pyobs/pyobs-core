@@ -11,10 +11,11 @@ from astropy.coordinates import EarthLocation
 from astropy.utils import iers
 
 from pyobs.comm import Comm
-from pyobs.events import TaskFailedEvent, TaskFinishedEvent, TaskSkippedEvent, TaskStartedEvent
+from pyobs.events import BadWeatherEvent, TaskFailedEvent, TaskFinishedEvent, TaskSkippedEvent, TaskStartedEvent
 from pyobs.interfaces import FitsHeaderEntry
 from pyobs.modules.robotic.mastermind import Mastermind
 from pyobs.robotic import Observation, ObservationArchive, ObservationState, TaskArchive
+from pyobs.robotic.failurereason import failure_reason
 from pyobs.robotic.scheduler.constraints import (
     AirmassConstraint,
     MoonIlluminationConstraint,
@@ -25,6 +26,7 @@ from pyobs.robotic.scheduler.constraints import (
 from pyobs.robotic.scheduler.constraints.constraint import Constraint
 from pyobs.robotic.task import Project, Task
 from pyobs.robotic.taskrunner import TaskRunner
+from pyobs.utils import exceptions as exc
 from pyobs.utils.time import Time
 from pyobs.vfs import VirtualFileSystem
 
@@ -452,6 +454,7 @@ async def test_run_thread_aborts_task_exceeding_overrun(mocker) -> None:
 
     assert cancelled
     assert obs.state == ObservationState.ABORTED
+    assert obs.failure_reason == "Took longer than planned"
     assert len(_sent(mm, TaskFailedEvent)) == 1
     assert _sent(mm, TaskFinishedEvent) == []
     assert mm._task is None
@@ -484,6 +487,92 @@ async def test_run_thread_task_own_timeout_is_failed_not_aborted(mocker) -> None
 
     assert obs.state == ObservationState.FAILED
     assert len(_sent(mm, TaskFailedEvent)) == 1
+
+
+# ── failure reason ───────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "error, bad_weather, state, reason",
+    [
+        (exc.AcquisitionError("Could not acquire target."), False, "failed", "Target could not be acquired"),
+        (exc.GrabImageError("Aborted exposure."), False, "failed", "Camera error"),
+        (exc.GrabImageError("Aborted exposure."), True, "failed", "Bad weather"),
+        (RuntimeError("http://10.0.0.1/secret"), False, "failed", "Internal error"),
+        (TimeoutError("rpc timed out"), False, "failed", "Internal error"),
+        (exc.ModuleLocalError("local"), True, "aborted", "Telescope or another device was set to local mode"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_failure_reason_is_sent_with_the_state(mocker, error, bad_weather, state, reason) -> None:
+    mm: Mastermind
+
+    async def fail(*args, **kwargs) -> None:
+        if bad_weather:
+            await mm._on_bad_weather(BadWeatherEvent(), "weather")
+        raise error
+
+    mm, obs = _overrun_mastermind(mocker, fail, allowed_overrun=300)
+    sent: list[tuple[str, str | None]] = []
+
+    async def update(observation: Observation) -> None:
+        data = observation.model_dump(mode="json")
+        sent.append((data["state"], data["failure_reason"]))
+
+    mm._observation_archive.update_observation = update
+    await _run_briefly(mm, mocker, iterations=3)
+
+    assert sent == [("in_progress", None), (state, reason)]
+
+
+@pytest.mark.asyncio
+async def test_bad_weather_before_the_task_is_not_its_reason(mocker) -> None:
+    async def fail(*args, **kwargs) -> None:
+        raise exc.FocusError("No focus.")
+
+    mm, obs = _overrun_mastermind(mocker, fail, allowed_overrun=300)
+    await mm._on_bad_weather(BadWeatherEvent(), "weather")
+    await _run_briefly(mm, mocker, iterations=3)
+
+    assert obs.failure_reason == "Focusing failed"
+
+
+@pytest.mark.asyncio
+async def test_completed_in_bad_weather_has_no_reason(mocker) -> None:
+    async def run(*args, **kwargs) -> None:
+        await mm._on_bad_weather(BadWeatherEvent(), "weather")
+
+    mm, obs = _overrun_mastermind(mocker, run, allowed_overrun=300)
+    await _run_briefly(mm, mocker, iterations=3)
+
+    assert obs.state == ObservationState.COMPLETED
+    assert obs.failure_reason is None
+
+
+@pytest.mark.asyncio
+async def test_mastermind_listens_for_bad_weather(mocker) -> None:
+    mocker.patch("pyobs.modules.Module.open", new=AsyncMock())
+    mm = make_mastermind()
+    mm._comm.register_event = AsyncMock()
+    mm._comm.set_state = AsyncMock()
+
+    await mm.open()
+
+    mm._comm.register_event.assert_any_await(BadWeatherEvent, mm._on_bad_weather)
+
+
+@pytest.mark.parametrize(
+    "error, reason",
+    [
+        (exc.ParkError("x"), "Telescope or another device could not be moved"),
+        (exc.PointingLimitError("x"), "Target is outside the limits of the telescope"),
+        (exc.RemoteTimeoutError("x"), "A module did not respond"),
+        (exc.ForbiddenError("x"), "Internal error"),
+        (exc.UnclassifiedError("x"), "Internal error"),
+    ],
+)
+def test_failure_reason_of_an_error(error, reason) -> None:
+    assert failure_reason(error) == reason
 
 
 # ── ETA ──────────────────────────────────────────────────────────────────────
@@ -583,6 +672,7 @@ async def test_close_aborts_running_observation_before_closing(mocker) -> None:
 
     assert [c[0] for c in order.mock_calls] == ["update", "event", "close"]
     assert obs.state == ObservationState.ABORTED
+    assert obs.failure_reason == "Robotic system was stopped"
     assert obs.end <= Time.now()
     assert len(_sent(mm, TaskFailedEvent)) == 1
     assert mm._observation is None
@@ -652,6 +742,7 @@ async def test_stale_in_progress_observation_is_aborted_at_startup(mocker) -> No
 
     mm._observation_archive.update_observation.assert_awaited_once_with(stale)
     assert stale.state == ObservationState.ABORTED
+    assert stale.failure_reason == "Robotic system was stopped"
     assert stale.end <= Time.now()
     # same observation returned again (portal cache not refreshed yet): no loop, no second update
     assert mm._observation_archive.get_current_observation.await_count == 2

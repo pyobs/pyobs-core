@@ -74,10 +74,16 @@ async def test_quiet_during_ramp(caplog: pytest.LogCaptureFixture) -> None:
 async def test_quiet_during_warm_up_on_close(caplog: pytest.LogCaptureFixture) -> None:
     camera = make_camera(cooling_rate_cool=2.0, cooling_rate_warm=1.0)
     set_cooling(camera, temperature=-7.0, power=100)
-    camera._cooling_warm_up = AsyncMock(side_effect=lambda _: camera._cooling_monitor_tick())  # type: ignore[method-assign]
+
+    async def warm_up(_: float) -> None:
+        ticks.append(camera.cooling_ramping)
+        await camera._cooling_monitor_tick()
+
+    ticks: list[bool] = []
+    camera._cooling_warm_up = AsyncMock(side_effect=warm_up)  # type: ignore[method-assign]
     with caplog.at_level(logging.INFO, LOGGER):
         await camera.close()
-    camera._cooling_warm_up.assert_awaited_once()
+    assert ticks == [True]
     assert [r for r in caplog.records if r.name == LOGGER] == []
 
 

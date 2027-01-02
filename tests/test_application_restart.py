@@ -125,6 +125,7 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Host]:
 
 
 def test_restart(host: Host) -> None:
+    host.daemon._stop_timeout = 2  # a normal stop takes about 0.4 s, too close to the limit of the other tests
     before = host.start("class: restart_modules.Cooled\n")
 
     host.daemon.restart(["camera"])

@@ -5,6 +5,7 @@ Mixins are classes that can be inherited from to automatically add some function
 __title__ = "Mixins"
 
 from .camerasettings import CameraSettingsMixin
+from .coolingmonitor import CoolingMonitorMixin
 from .coolingramp import CoolingRampMixin
 from .datapipeline import DataPipelineMixin
 from .datasequence import DataSequenceMixin
@@ -29,6 +30,7 @@ __all__ = [
     "WaitForMotionMixin",
     "WeatherAwareMixin",
     "CameraSettingsMixin",
+    "CoolingMonitorMixin",
     "CoolingRampMixin",
     "DataPipelineMixin",
     "DataSequenceMixin",

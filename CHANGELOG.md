@@ -9,6 +9,14 @@ Entries for 2.6.0 to 2.14.0 were generated from commit subjects. Older entries w
 
 ## [Unreleased]
 
+### Added
+
+- `CoolingMonitorMixin` for cooled cameras: logs a warning if the cooler runs at its limit (95% power) and an error if the sensor is more than 1 °C off its setpoint, each after 10 minutes. The limits can be changed or switched off with `cooling_max_power` and `cooling_max_deviation`. With `cooling_publisher`, the values are also written e.g. to InfluxDB. The camera drivers have to add the mixin, in pyobs-core only `DummyCamera` has it.
+
+### Changed
+
+- The simulated cooler of `DummyCamera` needs 70% power at -10 °C instead of 100%.
+
 ## [2.64.2] - 2027-01-01
 
 ### Fixed

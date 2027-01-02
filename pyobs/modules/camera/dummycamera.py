@@ -38,7 +38,7 @@ from pyobs.interfaces import (
     WindowCapabilities,
     WindowState,
 )
-from pyobs.mixins import CoolingRampMixin
+from pyobs.mixins import CoolingMonitorMixin, CoolingRampMixin
 from pyobs.modules.camera.basecamera import BaseCamera
 from pyobs.utils import exceptions as exc
 from pyobs.utils.enums import ExposureStatus, ImageFormat, ImageType, MotionStatus
@@ -55,7 +55,7 @@ class CoolingStatus(NamedTuple):
     temperatures: dict[str, float] = {"CCD": 0.0, "Back": 3.14}
 
 
-class DummyCamera(CoolingRampMixin, BaseCamera, IWindow, IBinning, ICooling, IGain, IImageFormat):
+class DummyCamera(CoolingRampMixin, CoolingMonitorMixin, BaseCamera, IWindow, IBinning, ICooling, IGain, IImageFormat):
     """A dummy camera for testing."""
 
     __module__ = "pyobs.modules.camera"
@@ -204,7 +204,8 @@ class DummyCamera(CoolingRampMixin, BaseCamera, IWindow, IBinning, ICooling, IGa
             temps = dict(self._cooling.temperatures)
             if self._cooling.enabled and self._cooling.set_point is not None:
                 temps["CCD"] -= (temps["CCD"] - self._cooling.set_point) * 0.05
-            power = (60.0 - temps["CCD"]) / 70.0 * 100.0
+            # 70% at -10 degC, at its limit from -35 degC on
+            power = min(100.0, max(0.0, 60.0 - temps["CCD"]))
             self._cooling = CoolingStatus(
                 enabled=self._cooling.enabled,
                 set_point=self._cooling.set_point,

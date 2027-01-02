@@ -10,6 +10,13 @@ CameraSettingsMixin
    :members:
    :private-members:
 
+CoolingMonitorMixin
+^^^^^^^^^^^^^^^^^^^
+
+.. autoclass:: pyobs.mixins.CoolingMonitorMixin
+   :members:
+   :private-members:
+
 FitsHeaderMixin
 ^^^^^^^^^^^^^^^
 

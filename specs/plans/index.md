@@ -465,3 +465,6 @@ Implementation plans, checklist-style. Newest at the bottom.
 - [2026-12-27-latest-image-server.md](2026-12-27-latest-image-server.md): `LatestImageServer`, a module that serves the
   latest image of a camera as JPEG via HTTP, first for the site overview in pyobs-web-client (#1275). **phase 1 implemented, not released**
   (Repos: pyobs-core)
+- [2027-01-02-cooling-monitor-mixin.md](2027-01-02-cooling-monitor-mixin.md): `CoolingMonitorMixin` for all cooled cameras: warns
+  if the cooler runs at its limit or the sensor is off its setpoint, with optional logging to InfluxDB. **proposed**
+  (Repos: pyobs-core, pyobs-flipro, pyobs-sbig, pyobs-fli, pyobs-asi, pyobs-qhyccd)
